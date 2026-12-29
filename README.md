@@ -53,7 +53,8 @@ start-gui.bat
 
 - Windows 10 / 11 x64
 - 无需系统 Node.js（已内置 `runtime\node.exe`）
-- 已安装 Chromium 浏览器（Chrome 或 Edge），用于登录流程
+- 已内置 Chromium 内核（Electron），工作台登录和网页使用无需另装浏览器。
+- 使用 Arena Bridge 操作外部浏览器时，需要安装 Chrome 或 Edge 及对应扩展。
 - 首次使用 MCP 需要联网：`uv` 会把 MCP 工具包下载到 `desktop\mcp-runtime\cache`，该目录不随包附带，由本地重建
 
 ## 📁 仓库结构

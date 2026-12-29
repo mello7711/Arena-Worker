@@ -46,7 +46,8 @@ the program and shortcuts; your `.arena-gui` data is kept unless you pass
 ## Requirements
 
 - Windows 10/11 x64. No system Node.js needed (bundled `runtime\node.exe`).
-- A Chromium browser (Chrome or Edge) already installed, for login flows.
+- Chromium is built into Electron. Desktop login and web access need no separate browser.
+- Controlling an external browser through Arena Bridge requires Chrome or Edge and the extension.
 - Network access on first MCP use: uv downloads MCP tool packages into
   `desktop\mcp-runtime\cache` (not shipped, rebuilt locally).
 
