@@ -104,3 +104,7 @@ Arena Worker 本身基于 **MIT 许可证**。第三方组件保留各自的许�
 
 请通过获取本构建版本的渠道反馈，或在 GitHub 提交 Issue：
 https://github.com/mello7711/Arena-Worker/issues
+
+## 📖 使用指南
+
+- [使用指南（网络与代理、鹈鹕与指纹测试、授权与高危审批、公网隧道）](docs/使用指南.md)
