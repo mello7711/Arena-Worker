@@ -1,10 +1,10 @@
-// Arena 虚拟光标 v2 —— 常驻显示 + 弧线轨迹 + 状态条
+// Arena 虚拟光标 v3 —— 深灰大光标（与桌面 ai-cursor.py 同款）+ 状态条
 // 纯视觉层，pointer-events:none，绝不拦截页面事件
 (() => {
   if (window.__arenaCursorReady) return;
   window.__arenaCursorReady = true;
 
-  const PURPLE = "#8b5cf6";
+  const PURPLE = "#3f3f45"; // warm charcoal 63,63,69，同桌面光标
   const GREEN = "#22c55e";
   const BLUE = "#3b82f6";
   const AMBER = "#f59e0b";
@@ -30,28 +30,30 @@
     // 点击波纹
     ringEl = document.createElement("div");
     ringEl.id = "arena-cursor-ring";
-    ringEl.style.cssText = "position:fixed;width:34px;height:34px;margin-left:-17px;margin-top:-17px;border-radius:50%;border:2px solid " + PURPLE + ";pointer-events:none;opacity:0;box-shadow:0 0 12px rgba(139,92,246,.75)";
+    ringEl.style.cssText = "position:fixed;width:56px;height:56px;margin-left:-28px;margin-top:-28px;border-radius:50%;border:3px solid " + PURPLE + ";pointer-events:none;opacity:0;box-shadow:0 0 12px rgba(98,171,255,.55)";
 
     // 箭头
     arrowEl = document.createElement("div");
     arrowEl.id = "arena-cursor-arrow";
-    arrowEl.style.cssText = "position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;transform:translate(" + last.x + "px," + last.y + "px);transition:transform 620ms cubic-bezier(.45,.05,.25,1);filter:drop-shadow(0 1px 3px rgba(0,0,0,.5));opacity:1";
+    arrowEl.style.cssText = "position:fixed;left:0;top:0;width:144px;height:144px;margin-left:-58px;margin-top:-49px;pointer-events:none;transform:translate(" + last.x + "px," + last.y + "px);transition:transform 620ms cubic-bezier(.45,.05,.25,1);filter:drop-shadow(0 0 10px rgba(98,171,255,.45)) drop-shadow(0 2px 4px rgba(0,0,0,.35));opacity:1";
+    // 与桌面 ai-cursor.py 同几何：144 画布、TIP(58,49)、顶点 (58,49)(64.8,86.4)(72.4,68.2)(92,66)，
+    // 白描边 OUTLINE=3.1 + 填充圆角 FILL_RADIUS=3.6 用双层描边模拟（白 13.4 / 深灰 7.2）
     arrowEl.innerHTML =
-      '<svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">' +
-      '<path d="M3 2 L3 17 L7.2 13.1 L9.8 19.2 L12.6 18 L10 12 L15.5 12 Z" fill="' + PURPLE +
-      '" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+      '<svg width="144" height="144" viewBox="0 0 144 144" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M58 49 L64.8 86.4 L72.4 68.2 L92 66 Z" fill="#fcfcfc" stroke="#fcfcfc" stroke-width="13.4" stroke-linejoin="round"/>' +
+      '<path d="M58 49 L64.8 86.4 L72.4 68.2 L92 66 Z" fill="' + PURPLE + '" stroke="' + PURPLE + '" stroke-width="7.2" stroke-linejoin="round"/></svg>';
 
     // 动作文字
     labelEl = document.createElement("div");
     labelEl.id = "arena-cursor-label";
-    labelEl.style.cssText = "position:fixed;padding:2px 7px;border-radius:5px;background:rgba(139,92,246,.95);color:#fff;font:500 11px/1.5 -apple-system,'Segoe UI',system-ui,sans-serif;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .16s;box-shadow:0 2px 8px rgba(0,0,0,.3)";
+    labelEl.style.cssText = "position:fixed;padding:2px 7px;border-radius:5px;background:rgba(63,63,69,.95);color:#fff;font:500 11px/1.5 -apple-system,'Segoe UI',system-ui,sans-serif;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .16s;box-shadow:0 2px 8px rgba(0,0,0,.3)";
 
     // 右上角常驻状态条
     badge = document.createElement("div");
     badge.id = "arena-cursor-badge";
     badge.style.cssText = [
       "position:fixed", "right:14px", "top:14px", "padding:5px 11px", "border-radius:999px",
-      "background:rgba(24,24,27,.9)", "color:#e4e4e7", "border:1px solid rgba(139,92,246,.55)",
+      "background:rgba(24,24,27,.9)", "color:#e4e4e7", "border:1px solid rgba(255,255,255,.18)",
       "font:500 12px/1.5 -apple-system,'Segoe UI',system-ui,sans-serif",
       "pointer-events:none", "z-index:2147483647", "display:flex", "align-items:center", "gap:7px",
       "box-shadow:0 4px 14px rgba(0,0,0,.35)", "transition:opacity .25s", "opacity:0"
@@ -87,7 +89,7 @@
     path.setAttribute("stroke-width", "2.5");
     path.setAttribute("stroke-linecap", "round");
     path.setAttribute("opacity", "0.85");
-    path.style.filter = "drop-shadow(0 0 4px rgba(139,92,246,.75))";
+    path.style.filter = "drop-shadow(0 0 4px rgba(98,171,255,.55))";
     svgLayer.appendChild(path);
 
     const len = path.getTotalLength();
@@ -141,8 +143,8 @@
   function showLabel(x, y, text) {
     if (!text) { labelEl.style.opacity = "0"; return; }
     labelEl.textContent = text;
-    labelEl.style.left = (x + 16) + "px";
-    labelEl.style.top = (y + 14) + "px";
+    labelEl.style.left = (x + 40) + "px";
+    labelEl.style.top = (y + 32) + "px";
     labelEl.style.opacity = "1";
   }
 

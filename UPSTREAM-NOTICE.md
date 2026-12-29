@@ -1,27 +1,28 @@
-# 第三方代码与资产说明
+# 上游参考库归属声明
 
-本仓库是在上游项目之上做的二次开发。此处列明来源与授权状态。
+Arena Worker 参考或使用了以下上游开源组件。每个组件保留其原始许可证，Arena Worker 本身基于 MIT 许可证。
 
-## 继承的上游代码
+## 运行依赖（package.json）
 
-**parham7991 / AraTmDev — arena-account-bridge**
+| 组件 | 许可证 | 项目地址 | 用途 |
+|------|--------|----------|------|
+| Electron | MIT | https://github.com/electron/electron | 桌面应用框架（开发依赖） |
+| js-yaml | MIT | https://github.com/nodeca/js-yaml | YAML 解析 |
+| lmfpd-sdk | 见各自 LICENSE | 见 package.json | 指纹模型更新库 |
+| playwright | Apache-2.0 | https://github.com/microsoft/playwright | 浏览器自动化 |
 
-https://github.com/parham7991/arena-account-bridge · **MIT License**
+## 随包或运行时获取的组件
 
-构成本仓库主体的登录、凭据加密、Agent 会话驱动、OpenAI 兼容接口、安装脚本等代码来自该项目，版权归原作者所有，按 MIT 许可使用。MIT 许可要求保留版权声明，该声明在此记录：
+| 组件 | 许可证 | 项目地址 | 用途 |
+|------|--------|----------|------|
+| Node.js | MIT | https://github.com/nodejs/node | 运行时（runtime\node.exe） |
+| cloudflared | Apache-2.0 | https://github.com/cloudflare/cloudflared | Cloudflare Tunnel 客户端 |
+| uv | MIT OR Apache-2.0 | https://github.com/astral-sh/uv | Python 包管理 |
+| CPython | PSF License | https://github.com/python/cpython | Python 运行时 |
+| Mihomo | GPL-3.0 | https://github.com/MetaCubeX/mihomo | 代理核心 |
+| Windows MCP | 见上游 LICENSE | 由 uv 在首次使用时下载 | Windows 系统 MCP 工具 |
 
-```
-Copyright (c) 2026 Parham_7991 (AraTmDev)
-```
+## 版权
 
-[LICENSE](LICENSE) 中的版权行覆盖本仓库自身的修改部分（连抽采集、模型识别、模型归档、批量测试与运维界面）。
-
-本仓库的 README 只保留当前项目的公开文档，不再复制上游 README；上游项目本身仍可通过上述链接查看。
-
-## 本仓库自有代码
-
-除上一节列出的上游代码外，本仓库其余部分均为本项目自身代码，受 [LICENSE](LICENSE) 的 MIT 许可覆盖，不含来源不明或许可未定的第三方代码：
-
-- **`src/probe/`** —— 模型识别探针。源码是 `src/probe/modules/*.js`，由 `bin/build-probe.mjs` 组装成单文件产物 `assets/arena-model-probe.inject.js`，运行时经 `addInitScript` 注入页面，随本仓库分发。
-- **`src/archive.mjs`** —— 模型归档的读写与目录结构。
-- 连抽采集、批量测试、运维界面等其余模块。
+- Arena Worker：MIT License（见 LICENSE）
+- 第三方组件的版权归各自作者所有，详见其 LICENSE 文件
