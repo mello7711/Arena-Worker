@@ -6,21 +6,27 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 📺 宣传片
 
-[▶ 播放新版宣传片](assets/videos/Arena-Worker-GitHub.mp4)
+[宣传片](assets/videos/Arena-Worker-GitHub.mp4)
 
-45 秒竖屏，含背景音乐，无配音。片尾包含项目地址，部分功能画面为动画示意。
+<p>
+  <img src="assets/images/promo/01.png" width="49%" alt="">
+  <img src="assets/images/promo/02.png" width="49%" alt="">
+</p>
 
-## 🖼️ 宣传图
+<p>
+  <img src="assets/images/promo/03.png" width="49%" alt="">
+  <img src="assets/images/promo/04.png" width="49%" alt="">
+</p>
 
-| 免费模型体验 | 鹈鹕筛选模型 |
-| --- | --- |
-| ![免费模型体验](assets/images/promo/01.png) | ![鹈鹕筛选模型](assets/images/promo/02.png) |
-| 模型指纹推测 | 模型池整理 |
-| ![模型指纹推测](assets/images/promo/03.png) | ![模型池整理](assets/images/promo/04.png) |
-| 本地 AI 进度接力 | 电脑控制示意 |
-| ![本地 AI 进度接力](assets/images/promo/05.png) | ![电脑控制示意](assets/images/promo/06.png) |
-| 授权设置 | 开源项目 |
-| ![授权设置](assets/images/promo/07.png) | ![开源项目地址](assets/images/promo/08.png) |
+<p>
+  <img src="assets/images/promo/05.png" width="49%" alt="">
+  <img src="assets/images/promo/06.png" width="49%" alt="">
+</p>
+
+<p>
+  <img src="assets/images/promo/07.png" width="49%" alt="">
+  <img src="assets/images/promo/08.png" width="49%" alt="">
+</p>
 
 ## 🚀 安装与运行
 

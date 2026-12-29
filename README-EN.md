@@ -3,15 +3,29 @@
 Windows desktop workspace: embedded Arena web UI, local bridge API, local MCP
 gateway (browser / Windows / PowerShell tools), proxy pool and tunnels.
 
-## Video and promotional images
+## Promotional video
 
-[Watch the new promotional video](assets/videos/Arena-Worker-GitHub.mp4)
+[Promotional video](assets/videos/Arena-Worker-GitHub.mp4)
 
-45 seconds, portrait format, background music, no voice-over. Some feature visuals are animated illustrations.
+<p>
+  <img src="assets/images/promo/01.png" width="49%" alt="">
+  <img src="assets/images/promo/02.png" width="49%" alt="">
+</p>
 
-[View all eight promotional images](assets/images/promo)
+<p>
+  <img src="assets/images/promo/03.png" width="49%" alt="">
+  <img src="assets/images/promo/04.png" width="49%" alt="">
+</p>
 
-![Arena Worker](assets/images/promo/01.png)
+<p>
+  <img src="assets/images/promo/05.png" width="49%" alt="">
+  <img src="assets/images/promo/06.png" width="49%" alt="">
+</p>
+
+<p>
+  <img src="assets/images/promo/07.png" width="49%" alt="">
+  <img src="assets/images/promo/08.png" width="49%" alt="">
+</p>
 
 ## Run (portable)
 
