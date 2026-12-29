@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+/* 窗口右上角的三个圆点（关闭 / 最小化 / 最大化）。这块视图只包住圆点本身，圆点之外不占官网页面。 */
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;user-select:none}
+#dots{display:flex;align-items:center;justify-content:flex-end;gap:10px;height:100%;padding-right:13px;box-sizing:border-box}
+.dot{width:14px;height:14px;border-radius:50%;border:0;padding:0;cursor:default;display:grid;place-items:center;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18);-webkit-tap-highlight-color:transparent}
+.dot:focus,.dot:focus-visible{outline:none}
+.dot.red{background:#ff5f57}.dot.yellow{background:#febc2e}.dot.green{background:#28c840}
+.dot svg{width:7px;height:7px;display:block;fill:none;stroke:rgba(30,35,30,.78);stroke-width:1.15;stroke-linecap:round;stroke-linejoin:round;opacity:0;transition:opacity .12s} /* 圆点里的符号 7px（用户嫌 9px 大） */
+#dots:hover .dot svg,.dot:focus-visible svg{opacity:1}
+.dot:active{filter:brightness(.86)}
+.dot:focus-visible{outline:none}
+</style></head><body>
+<div id="dots">
+  <button class="dot red" data-act="close" aria-label="关闭"><svg viewBox="0 0 8 8"><path d="M1.65 1.65 6.35 6.35M6.35 1.65 1.65 6.35"/></svg></button>
+  <button class="dot yellow" data-act="minimize" aria-label="最小化"><svg viewBox="0 0 8 8"><path d="M1.4 4h5.2"/></svg></button>
+  <button class="dot green" data-act="maximize" aria-label="最大化"><svg viewBox="0 0 8 8"><path d="M1.4 3.2V1.4h1.8M4.8 6.6h1.8V4.8M1.5 1.5l1.9 1.9M4.6 4.6l1.9 1.9"/></svg></button>
+</div><script>
+for(const b of document.querySelectorAll('.dot'))b.addEventListener('click',()=>window.winCtl&&window.winCtl(b.dataset.act));
+</script></body></html>

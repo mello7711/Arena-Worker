@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
+:root{--side:#f4f1ec;--text:#2e2b29;--text2:#67625b;--hover:rgba(0,0,0,.06)}
+.bar{display:flex;align-items:center;height:40px;-webkit-app-region:drag;padding-left:20px;gap:8px;box-sizing:border-box}
+.btn{-webkit-app-region:no-drag;width:36px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;cursor:pointer;color:var(--text2);flex:0 0 auto;background:transparent;border:0;-webkit-tap-highlight-color:transparent}
+.btn:hover{background:var(--hover);color:var(--text)}
+.btn:focus,.btn:focus-visible{outline:none}
+.btn svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.spacer{flex:1 1 auto;-webkit-app-region:drag}
+</style></head><body>
+<div class="bar">
+  <button class="btn" id="sidebar" title="侧栏"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><line x1="8" y1="3.5" x2="8" y2="16.5"/></svg></button>
+  <button class="btn" id="back" title="后退"><svg viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6"/></svg></button>
+  <button class="btn" id="fwd" title="前进"><svg viewBox="0 0 20 20"><path d="M8 4l6 6-6 6"/></svg></button>
+  <button class="btn" id="reload" title="刷新"><svg viewBox="0 0 20 20"><path d="M4 10a6 6 0 1 1 1.8 4.3M4 10V5.5M4 10h4.5"/></svg></button>
+  <div class="spacer"></div>
+</div>
+<script>
+const act=a=>window.controls&&window.controls.winCtl(a);
+document.getElementById('sidebar').onclick=()=>act('sidebar');
+document.getElementById('back').onclick=()=>act('back');
+document.getElementById('fwd').onclick=()=>act('forward');
+document.getElementById('reload').onclick=()=>act('reload');
+function applyTheme(t){
+  if(!t)return;
+  const s=document.documentElement.style;
+  s.setProperty('--side',t.side||t.page||'#f4f1ec');
+  s.setProperty('--text',t.text||'#2e2b29');
+  s.setProperty('--text2',t.text2||'#67625b');
+  s.setProperty('--hover',t.mode==='dark'?'rgba(255,255,255,.08)':'rgba(0,0,0,.06)');
+}
+window.controls&&window.controls.winTheme(applyTheme);
+</script>
+</body></html>

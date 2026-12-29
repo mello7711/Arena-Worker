@@ -1,0 +1,1 @@
+html,body{margin:0;width:100%;height:100%;background:#fcfaf8;color-scheme:light;overflow:hidden} /* 底色跟随浅色主题；深色时由主进程把它改成深色（applyShellTheme） */

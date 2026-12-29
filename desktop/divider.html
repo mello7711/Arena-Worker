@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+/* 侧栏右边缘的拖拽手柄：平时全透明，悬停 / 拖动时中间出现一条细线。两种主题下都用中性半透明色。 */
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none}
+#bar{position:fixed;left:0;top:0;bottom:0;width:100%;cursor:col-resize}
+#line{position:fixed;left:4px;top:0;bottom:0;width:2px;border-radius:1px;background:transparent;transition:background .12s}
+#bar:hover+#line,body.dragging #line{background:rgba(128,128,128,.62)}
+</style></head><body>
+<div id="bar"></div><div id="line"></div>
+<script>
+const bar=document.getElementById('bar');
+const body=document.body;
+bar.addEventListener('pointerdown',e=>{
+  if(!window.dividerBridge || !e.isPrimary || e.button!==0)return;
+  e.preventDefault();
+  bar.setPointerCapture(e.pointerId);
+  body.classList.add('dragging');
+  window.dividerBridge.begin();
+  const start=e.screenX;
+  let last=start, sent=start, frame=0;
+  const flush=()=>{
+    frame=0;
+    if(last!==sent){sent=last;window.dividerBridge.drag(last-start);}
+  };
+  const move=event=>{
+    if(event.pointerId!==e.pointerId)return;
+    last=event.screenX;
+    if(!frame)frame=requestAnimationFrame(flush);
+  };
+  const up=event=>{
+    if(event.pointerId!==e.pointerId)return;
+    if(event.type==='pointerup')last=event.screenX;
+    if(frame)cancelAnimationFrame(frame);
+    flush();
+    body.classList.remove('dragging');
+    bar.removeEventListener('pointermove',move);
+    bar.removeEventListener('pointerup',up);
+    bar.removeEventListener('pointercancel',up);
+    bar.removeEventListener('lostpointercapture',up);
+    window.dividerBridge.end();
+  };
+  bar.addEventListener('pointermove',move);
+  bar.addEventListener('pointerup',up);
+  bar.addEventListener('pointercancel',up);
+  bar.addEventListener('lostpointercapture',up);
+});
+bar.addEventListener('dblclick',()=>window.dividerBridge&&window.dividerBridge.reset()); // 双击恢复默认宽度
+</script></body></html>

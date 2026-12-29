@@ -1,0 +1,1447 @@
+// MCP 运行时管理器（精简版）：
+// - 对外只有一个网关口 18800，Cloudflare 隧道只映射它；不做服务器中转。
+// - 浏览器桥（自建扩展）并入网关进程：扩展连 ws://127.0.0.1:18800/ext，
+//   模型走 /browser/mcp 内部处理，不再有 8768/8771 独立进程。
+// - 授权在网关层强制执行：token 带时长/目录，高危工具可本机弹窗审批，全部调用写审计日志。
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const https = require('node:https');
+const net = require('node:net');
+const crypto = require('node:crypto');
+const { spawn, execFile } = require('node:child_process');
+const DEFAULT_SETTINGS = {
+  gatewayPort: 18800,
+  windowsPort: 8765,
+    browser: 'msedge',
+    userDataDir: '',
+  browserMode: 'bridge',
+    profileDirName: 'Default',
+    // 授权（时长 + 文件夹 + 高危审批）
+  authDuration: 'long',  // 15m | 1h | 1d | 3d | 7d | long
+  authDirMode: 'all',       // all | folder
+  authDir: '',
+  authApproveDangerous: true,
+  tunnelMode: 'cf', // cf | tailscale | server
+  serverUrl: '', // 直达服务器固定地址，如 https://arena.example.com
+};
+const DANGEROUS_TOOLS = new Set(['PowerShell', 'Registry', 'browser_evaluate', 'browser_run_code_unsafe']);
+const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久', session: '本次运行', '24h': '1 天' };
+const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0, session: 0, '24h': 86400e3 };
+const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
+function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || (typeof n==='string' && n.startsWith('browser_')); }
+const BROWSER_TOOLS = [
+  { name: 'browser_status', description: '查看浏览器扩展连接状态', inputSchema: { type: 'object', properties: {} } },
+  { name: 'browser_tabs', description: '列出/新建/关闭/分组我真实浏览器里的标签页。action: list | new | close | group。new 新开标签并自动加入 Arena 标签组，incognito:true 开无痕窗口（需在 Chrome 扩展设置开启「在无痕模式下启用」，未开启返回明确错误）；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
+  { name: 'browser_navigate', description: '在我已登录的真实浏览器打开指定 URL：带 tabId 在该标签打开，不带则新开标签并自动加入 Arena 标签组', inputSchema: { type: 'object', properties: { url: { type: 'string' }, tabId: { type: 'number' } }, required: ['url'] } },
+  { name: 'browser_click', description: '按 CSS 选择器或 text=文案点击页面元素', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' } }, required: ['selector'] } },
+  { name: 'browser_type', description: '向输入框输入文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, text: { type: 'string' } }, required: ['selector', 'text'] } },
+  { name: 'browser_press_key', description: '在当前焦点元素上按键', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, key: { type: 'string' } }, required: ['key'] } },
+  { name: 'browser_scroll', description: '滚动页面', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, pixels: { type: 'number' } } } },
+  { name: 'browser_read', description: '读取页面正文文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
+  { name: 'browser_evaluate', description: '在页面 MAIN 世界执行 JS 并返回结果', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, expression: { type: 'string' } }, required: ['expression'] } },
+  { name: 'browser_take_screenshot', description: '截取标签页 PNG 截图，返回 base64 文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
+];
+function mkdirp(p) { fs.mkdirSync(p, { recursive: true }); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function wsSendText(socket, text) {
+  const payload = Buffer.from(text, 'utf8');
+  let header;
+  if (payload.length < 126) { header = Buffer.from([0x81, payload.length]); }
+  else if (payload.length < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(payload.length, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(payload.length), 2); }
+  socket.write(Buffer.concat([header, payload]));
+}
+function isPathInside(child, parent) {
+  const c = path.resolve(String(child || '')).toLowerCase();
+  const p = path.resolve(String(parent || '')).toLowerCase();
+  return c === p || c.startsWith(p.endsWith(path.sep) ? p : p + path.sep);
+}
+function extractPaths(args) {
+  const out = [];
+  const walk = (o, key) => {
+    if (!o) return;
+    if (typeof o === 'string') {
+      if (/path|dir|file|folder/i.test(key || '') && /^[a-zA-Z]:[\\/]/.test(o)) out.push(o);
+      return;
+    }
+    if (Array.isArray(o)) { o.forEach(v => walk(v, key)); return; }
+    if (typeof o === 'object') Object.entries(o).forEach(([k, v]) => walk(v, k));
+  };
+  walk(args, '');
+  return out;
+}
+function isDeleteCall(name, args) {
+  if (name !== 'FileSystem') return false;
+  const s = JSON.stringify(args || {}).toLowerCase();
+  return /"mode"\s*:\s*"(delete|remove|rm|unlink)"|"action"\s*:\s*"(delete|remove|rm|unlink)"/.test(s);
+}
+class McpManager {
+  constructor({ dataDir, runtimeDir, log }) {
+    this.dataDir = dataDir;
+    this.runtimeDir = runtimeDir;
+    this.logDir = path.join(dataDir, 'mcp-logs');
+    this.settingsFile = path.join(dataDir, 'mcp-settings.json');
+    this.auditFile = path.join(dataDir, 'mcp-audit.jsonl');
+    this.coldstartTemplateFile = path.join(dataDir, 'coldstart-template.txt');
+    mkdirp(this.logDir);
+    const _injectedLog = log || null;
+    this.log = (msg) => { try { fs.appendFileSync(path.join(this.logDir, 'manager.log'), new Date().toISOString() + ' ' + msg + '\n'); } catch {} if (_injectedLog) { try { _injectedLog(msg); } catch {} } };
+    this.settings = { ...DEFAULT_SETTINGS };
+    try { Object.assign(this.settings, JSON.parse(fs.readFileSync(this.settingsFile, 'utf8'))); } catch {}
+    // 旧设置里的服务器中转/桥端口字段直接丢弃，公网只走 CF
+    delete this.settings.mode; delete this.settings.serverBaseUrl; delete this.settings.bridgePort;
+    this.saveSettings({});
+    this.internalToken = 'mcp_' + crypto.randomBytes(18).toString('hex'); // 仅网关->Windows-MCP 内部用
+    this.tokenFile = path.join(dataDir, 'mcp-token.json'); // 单 token 复用：全工作台只有一个
+    this.tokenState = this._loadTokenState(); // {token, exp, updatedAt}，exp=0 为永久
+    this.audit = [];
+    try {
+      const lines = fs.readFileSync(this.auditFile, 'utf8').split(/\r?\n/).filter(Boolean).slice(-50);
+      this.audit = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    } catch {}
+    this.approveHandler = null; this.activityHandler = null; // main 注入胶囊 start/end    // main.cjs 注入：async ({tool,summary}) => bool
+    this.wantRunning = false;
+    this.gateway = null;
+    this.gatewayReady = false;
+    this.windows = null;
+        this.cloudflared = null;
+    this.windowsReady = false;
+    this.browserReady = false;
+    this.publicUrl = ''; this._cfUrl = '';
+    this.cloudflaredLog = '';
+    this.tsInfo = { installed:false, loggedIn:false, dnsName:'', port:0, running:false, error:'', checkedAt:0 };
+    this.serverFile = path.join(dataDir, 'mcp-server.json');
+    this.serverKey = ''; try { this.serverKey = String(JSON.parse(fs.readFileSync(this.serverFile,'utf8')).key || ''); } catch {}
+    this.relay = null; this.relayConnected = false;
+    this._tsProbing = null;
+    this.lastError = '';
+    this._starting = null;
+    this._stopping = false;
+    this._restartTimer = null;
+    // 浏览器扩展桥状态（并入网关）
+    this.extSocket = null;
+    this.extReady = false;
+    this.extInfo = null;
+    this._extSeq = 0;
+    this._extPending = new Map();
+    // 防复发：四组件独立状态/失败原因/退避计数 + 看门狗
+    this._comp = {
+      gateway: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+      windows: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+      cloudflared: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+      tailscale: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+      server: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+      browser: { state: 'stopped', error: '', fails: 0, streak: 0, lastOk: 0 },
+    };
+    this._compStarting = {};
+    this._watchdog = null;
+    this._wdBusy = false;
+    this._windowsStartedAt = 0;
+    this._cfStartedAt = 0;
+    // 原子切换：settings.tunnelMode/publicUrl 只在新隧道验证成功后一起提交；
+    // 切换中 _switchState 非空，冷启动包禁止生成，失败回滚到原方式原地址。
+    this._switchState = null; // {from,to,startedAt}
+    this._switchError = '';
+    this._switchQueue = Promise.resolve();
+    this._tunnelGen = 0;
+    this._cfRateLimitedUntil = 0; // CF quick tunnel 429 冷却：不反复重试续限流
+  }
+  _urlMatchesMode(mode,url){
+    url=String(url||'');
+    if(mode==='tailscale') return /^https:\/\/[^/]+\.ts\.net(:\d+)?$/i.test(url);
+    if(mode==='server') return !!url && url === String(this.settings.serverUrl||'').replace(/\/+$/,'');
+    return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(url);
+  }
+  _committedUrl(){ return this._urlMatchesMode(this.settings.tunnelMode,this.publicUrl)?this.publicUrl:''; }
+  _verifyPublicHealth(url,timeoutMs=25000){
+    const deadline=Date.now()+timeoutMs;
+    const once=()=>new Promise((resolve)=>{
+      let done=false; const fin=v=>{if(!done){done=true;resolve(v);}};
+      try{
+        const req=https.get(url.replace(/\/+$/,'')+'/health?_='+Date.now(),{timeout:6000,headers:{'user-agent':'ArenaMcpSwitchVerify/1.0','cache-control':'no-cache'}},(res)=>{
+          let body=''; res.on('data',c=>body+=c); res.on('end',()=>{ try{fin(res.statusCode===200&&JSON.parse(body).ok===true);}catch{fin(false);} });
+        });
+        req.on('timeout',()=>{req.destroy();fin(false);}); req.on('error',()=>fin(false));
+      }catch{fin(false);}
+    });
+    return (async()=>{ while(Date.now()<deadline){ if(await once()) return true; await sleep(1500); } return false; })();
+  }
+  saveSettings(patch = {}) {
+    const next = { ...this.settings, ...patch };
+    delete next.mode; delete next.serverBaseUrl; delete next.bridgePort; delete next.serverKey; delete next.relayKey;
+    next.gatewayPort = Math.max(1024, Math.min(65000, Number(next.gatewayPort) || 18800));
+    next.windowsPort = Math.max(1024, Math.min(65000, Number(next.windowsPort) || 8765));
+        next.browser = next.browser === 'chrome' ? 'chrome' : 'msedge';
+        next.userDataDir = String(next.userDataDir || '').trim();
+    next.browserMode = 'bridge';
+    next.tunnelMode = ['tailscale','server'].includes(next.tunnelMode) ? next.tunnelMode : 'cf';
+    next.serverUrl = String(next.serverUrl || '').trim().replace(/\/+$/, '');
+    if (next.serverUrl && !/^https:\/\/[^\s/]+$/i.test(next.serverUrl)) next.serverUrl = '';
+        next.profileDirName = String(next.profileDirName || 'Default').trim() || 'Default';
+        if(next.authDuration==='24h')next.authDuration='1d'; if(next.authDuration==='session')next.authDuration='15m'; next.authDuration = ['15m','1h','1d','3d','7d','long'].includes(next.authDuration) ? next.authDuration : 'long';
+    delete next.authScope; // 旧版授权范围字段忽略
+    next.authDirMode = next.authDirMode === 'folder' ? 'folder' : 'all';
+    next.authDir = String(next.authDir || '').trim();
+    if (next.authDirMode === 'folder' && !next.authDir) next.authDirMode = 'all';
+    next.authApproveDangerous = next.authApproveDangerous !== false;
+    this.settings = next;
+    // 授权设置保存即作用于单 token：按所选时长从保存时刻重新计时（续期不用重发包）
+    if (['authDuration','authDirMode','authDir','authApproveDangerous'].some(k => k in patch)) this._retimeToken();
+    const tmp = this.settingsFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(tmp, this.settingsFile);
+    return { ...next };
+  }
+  _logFile(name) { return path.join(this.logDir, name); }
+  _openLog(file) { try { return fs.openSync(file, 'a'); } catch { return 'ignore'; } }
+  _audit(entry) {
+    const e = { time: new Date().toISOString(), ...entry };
+    this.audit.push(e);
+    if (this.audit.length > 50) this.audit = this.audit.slice(-50);
+    try { fs.appendFileSync(this.auditFile, JSON.stringify(e) + '\n'); } catch {}
+    return e;
+  }
+  _loadTokenState() {
+    try {
+      const s = JSON.parse(fs.readFileSync(this.tokenFile, 'utf8'));
+      if (s && /^mcp_[0-9a-f]{36}$/.test(String(s.token || ''))) {
+        return { token: s.token, exp: Number(s.exp) || 0, updatedAt: Number(s.updatedAt) || 0 };
+      }
+    } catch {}
+    const ms = DURATION_MS[this.settings.authDuration] || 0;
+    const state = { token: 'mcp_' + crypto.randomBytes(18).toString('hex'), exp: ms ? Date.now() + ms : 0, updatedAt: Date.now() };
+    this.tokenState = state; this._saveTokenState();
+    return state;
+  }
+  _saveTokenState() {
+    if (!this.tokenState) return;
+    const tmp = this.tokenFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.tokenState), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, this.tokenFile);
+    try { fs.chmodSync(this.tokenFile, 0o600); } catch {}
+    try { execFile('icacls', [this.tokenFile, '/inheritance:r', '/grant:r', (process.env.USERNAME || '') + ':F'], () => {}); } catch {}
+  }
+  _retimeToken() {
+    if (!this.tokenState) return;
+    const ms = DURATION_MS[this.settings.authDuration] || 0;
+    this.tokenState.exp = ms ? Date.now() + ms : 0;
+    this.tokenState.updatedAt = Date.now();
+    this._saveTokenState();
+  }
+  issueToken() {
+    // 单 token 复用：每次发/复制冷启动包都带同一个，不再积累
+    const s = this.settings;
+    return { token: this.tokenState.token, duration: s.authDuration, dirMode: s.authDirMode, dir: s.authDir,
+      approveDangerous: s.authApproveDangerous, created: this.tokenState.updatedAt, exp: this.tokenState.exp };
+  }
+  revokeTokens() {
+    // 吊销 = 换新 token 值，旧冷启动包全部失效；新 token 按当前时长重新计时
+    this.tokenState = { token: 'mcp_' + crypto.randomBytes(18).toString('hex'), exp: 0, updatedAt: Date.now() };
+    this._retimeToken();
+    this._audit({ tool: '(revoke-token)', result: 'rotated' });
+    return 1;
+  }
+  _authRecord(req) {
+    const auth = String(req.headers.authorization || '');
+    const key = String(req.headers['x-api-key'] || '');
+    const token = auth.startsWith('Bearer ') ? auth.slice(7) : key;
+    if (!token || !this.tokenState) return null;
+    const a = Buffer.from(token), b = Buffer.from(this.tokenState.token);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    if (this.tokenState.exp && Date.now() > this.tokenState.exp) return null; // 过期不删，重选时长保存即可续期
+    const s = this.settings;
+    return { duration: s.authDuration, dirMode: s.authDirMode, dir: s.authDir, approveDangerous: s.authApproveDangerous, exp: this.tokenState.exp };
+  }
+  // 返回 {ok} 或 {ok:false, reason}；需要审批时走 approveHandler
+  async _authorizeTool(rec, name, args) {
+    if (!name) return { ok: true };
+    if (rec.dirMode === 'folder' && name === 'FileSystem') {
+      const paths = extractPaths(args);
+      if (!paths.length) return { ok: false, reason: '目录受限授权：FileSystem 必须带明确路径' };
+      for (const p of paths) {
+        if (!isPathInside(p, rec.dir)) return { ok: false, reason: '目录受限授权：路径不在允许目录内：' + p };
+      }
+    }
+    const dangerous = DANGEROUS_TOOLS.has(name) || isDeleteCall(name, args)
+      || (rec.dirMode === 'folder' && name === 'PowerShell');
+    if (dangerous) {
+      if (!rec.approveDangerous) {
+        if (rec.dirMode === 'folder' && name === 'PowerShell') {
+          return { ok: false, reason: '目录受限授权且未开审批：PowerShell 被禁用' };
+        }
+        return { ok: true, approved: 'auto' };
+      }
+      if (!this.approveHandler) return { ok: false, reason: '高危工具需要本机审批，但审批通道未就绪：' + name };
+      const summary = name === 'PowerShell'
+        ? String((args && (args.command || args.script || args.cmd)) || '').slice(0, 300)
+        : JSON.stringify(args || {}).slice(0, 300);
+      let approved = false;
+      try {
+        approved = await Promise.race([
+          this.approveHandler({ tool: name, summary }),
+          sleep(60000).then(() => false),
+        ]);
+      } catch { approved = false; }
+      if (!approved) return { ok: false, reason: '本机未批准高危工具调用：' + name, approved: false };
+      return { ok: true, approved: true };
+    }
+    return { ok: true };
+  }
+  _uvEnv() {
+    return {
+      ...process.env,
+      UV_PYTHON_INSTALL_DIR: path.join(this.runtimeDir, 'python'),
+      UV_TOOL_DIR: path.join(this.runtimeDir, 'tools'),
+      UV_TOOL_BIN_DIR: path.join(this.runtimeDir, 'bin'),
+      UV_CACHE_DIR: path.join(this.runtimeDir, 'cache'),
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
+    };
+  }
+  async _waitPort(port, timeoutMs = 30000, child = null) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (this._stopping) throw new Error('已停止');
+      if (child && child.exitCode !== null) throw new Error('进程提前退出（code ' + child.exitCode + '）');
+      const ok = await new Promise((resolve) => {
+        const s = net.connect({ host: '127.0.0.1', port }, () => { s.destroy(); resolve(true); });
+        s.on('error', () => resolve(false));
+        s.setTimeout(500, () => { s.destroy(); resolve(false); });
+      });
+      if (ok) return true;
+      await sleep(300);
+    }
+    throw new Error('端口等待超时：' + port);
+  }
+  // ---------- 浏览器扩展桥（并入网关） ----------
+  _sendExt(action, cmd = {}, timeoutMs = 30000) {
+    return new Promise((resolve, reject) => {
+      if (!this.extSocket || this.extSocket.destroyed) return reject(new Error('browser extension not connected'));
+      const id = 'r' + (++this._extSeq);
+      const timer = setTimeout(() => { this._extPending.delete(id); reject(new Error('extension timeout: ' + action)); }, timeoutMs);
+      this._extPending.set(id, { resolve, reject, timer });
+      try { wsSendText(this.extSocket, JSON.stringify({ id, action, cmd })); }
+      catch (e) { clearTimeout(timer); this._extPending.delete(id); reject(e); }
+    });
+  }
+  _handleExtUpgrade(req, socket) {
+    const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(socket.remoteAddress);
+    if (!local || req.url!=='/ext' || !/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin||'') ||
+        !/^127\.0\.0\.1:\d+$/.test(req.headers.host||'') || !req.headers['sec-websocket-key']) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n'); socket.destroy(); return;
+    }
+    const accept = crypto.createHash('sha1')
+      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    socket._arenaBrowser = /Edg\//.test(req.headers['user-agent'] || '') ? 'edge' : (/Chrome\//.test(req.headers['user-agent'] || '') ? 'chrome' : null);
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f, off = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+        if(!masked || !Number.isSafeInteger(len) || len>32*1024*1024){socket.destroy();return;}
+        const maskLen = 4;
+        if (buf.length < off + maskLen + len) return;
+        const mask = masked ? buf.subarray(off, off + 4) : null;
+        let payload = buf.subarray(off + maskLen, off + maskLen + len);
+        if (masked) { payload = Buffer.from(payload); for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4]; }
+        buf = buf.subarray(off + maskLen + len);
+        if (opcode === 0x8) { socket.destroy(); return; }
+        if (opcode !== 0x1) continue;
+        let msg; try { msg = JSON.parse(payload.toString('utf8')); } catch { continue; }
+        if(!msg || typeof msg!=='object')continue;
+        if (msg.t === 'hello') {
+          if(msg.agent!=='arena-bridge'||this.extSocket===socket)continue;
+          this.extSocket = socket; this.extReady = true; this.extInfo = msg.agent || 'browser'; this.extBrowser = (msg.browser === 'edge' || msg.browser === 'chrome') ? msg.browser : (socket._arenaBrowser || null);
+          for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展重连，请求已取消')); }
+          this._extPending.clear();
+          if(msg.v!==4 && !this.extVersionChecked){
+            this.extVersionChecked=true;
+            this._sendExt('version').then(v=>{
+              if(this.extSocket===socket&&String(v)!=='4')return this._sendExt('reload');
+            }).catch(()=>{});
+          }
+          continue;
+        }
+        if(this.extSocket!==socket)continue;
+        const p = this._extPending.get(msg.id);
+        if (p) {
+          this._extPending.delete(msg.id); clearTimeout(p.timer);
+          if (msg.ok) p.resolve(msg.data); else p.reject(new Error(msg.error || '扩展执行失败'));
+        }
+      }
+    });
+    socket.on('close', () => {
+      if(this.extSocket!==socket)return;
+      { this.extSocket = null; this.extReady = false; this.extInfo = null; this.extBrowser = null; }
+      for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展已断开')); }
+      this._extPending.clear();
+    });
+    socket.on('error', () => {});
+  }
+  async _callBrowserTool(name, a = {}) {
+    if (name === 'browser_status') {
+      return 'extReady=' + this.extReady + ' agent=' + (this.extInfo || 'none')
+        + ' ws=ws://127.0.0.1:' + this.settings.gatewayPort + '/ext';
+    }
+    if (name === 'browser_tabs') {
+      const action = a.action || 'list';
+      if (action === 'list') {
+        const tabs = await this._sendExt('tabs.list');
+        return '### Result\n' + (tabs || []).map((t, i) =>
+          `- ${i}: ${t.title || '(untitled)'} (${t.url})${t.active ? ' [active]' : ''}${t.group ? ' [group=' + t.group + ']' : ''} tabId=${t.tabId}`).join('\n');
+      }
+      if (action === 'new') {
+        const r = await this._sendExt('tabs.new', { url: a.url || 'about:blank', incognito: !!a.incognito }, 45000);
+        return '### Result\n- created tabId=' + r.tabId + ' ' + (a.url || 'about:blank');
+      }
+      if (action === 'close') { await this._sendExt('tabs.close', { tabId: Number(a.tabId) }); return '### Result\n- closed tabId=' + a.tabId; }
+      if (action === 'group') {
+        const r = await this._sendExt('tabs.group', { tabIds: a.tabIds || [Number(a.tabId)], name: a.name, color: a.color });
+        return '### Result\n- groupId=' + r.groupId + ' name=' + (r.name || a.name || 'Arena');
+      }
+      throw new Error('bad tabs action: ' + action);
+    }
+    if (name === 'browser_navigate') {
+      let tabId = a.tabId;
+      if (!tabId) {
+        const created = await this._sendExt('tabs.new', { url: a.url }, 45000);
+        const text = await this._sendExt('read', { tabId: Number(created.tabId) }).catch(() => '');
+        return '### Page\n- URL: ' + a.url + '\n- tabId: ' + created.tabId + '（新标签，已自动分组）\n### Text\n' + String(text || '').slice(0, 4000);
+      }
+      await this._sendExt('navigate', { tabId: Number(tabId), url: a.url }, 45000);
+      const text = await this._sendExt('read', { tabId: Number(tabId) }).catch(() => '');
+      return '### Page\n- URL: ' + a.url + '\n- tabId: ' + tabId + '\n### Text\n' + String(text || '').slice(0, 4000);
+    }
+    if (name === 'browser_click') return '### Ran\n' + await this._sendExt('act', { action: 'click', tabId: a.tabId, selector: a.selector });
+    if (name === 'browser_type') return '### Ran\n' + await this._sendExt('act', { action: 'type', tabId: a.tabId, selector: a.selector, text: a.text });
+    if (name === 'browser_press_key') return '### Ran\n' + await this._sendExt('act', { action: 'press', tabId: a.tabId, key: a.key });
+    if (name === 'browser_scroll') return '### Ran\n' + await this._sendExt('act', { action: 'scroll', tabId: a.tabId, text: String(a.pixels || 600) });
+    if (name === 'browser_read') return '### Text\n' + String(await this._sendExt('read', { tabId: a.tabId }) || '').slice(0, 8000);
+    if (name === 'browser_evaluate') return '### Result\n' + JSON.stringify(await this._sendExt('act', { action: 'eval', tabId: a.tabId, selector: a.expression }));
+    if (name === 'browser_take_screenshot') {
+      const b64 = await this._sendExt('shot', { tabId: a.tabId }, 45000);
+      return '### Screenshot (PNG base64)\n' + String(b64 || '').slice(0, 200000);
+    }
+    throw new Error('unknown tool: ' + name);
+  }
+  async startGateway() {
+    if (this.gatewayReady) { this._compOk('gateway'); return; }
+    if (this.gateway) { try { this.gateway.close(); } catch {} this.gateway = null; }
+    const port = this.settings.gatewayPort;
+    const makeServer = () => {
+      const srv = http.createServer((req, res) => { this._handleGateway(req, res); });
+      srv.on('upgrade', (req, socket) => this._handleExtUpgrade(req, socket));
+      srv.on('close', () => {
+        if (this.gateway === srv && this.gatewayReady) {
+          this.gatewayReady = false; this.browserReady = false;
+          if (this.wantRunning && !this._stopping) {
+            this._compFail('gateway', new Error('gateway server closed unexpectedly'));
+            this._scheduleRestart('gateway');
+          }
+        }
+      });
+      return srv;
+    };
+    this._comp.gateway.state = 'starting';
+    for (let attempt = 0; ; attempt++) {
+      this.gateway = makeServer();
+      try {
+        await new Promise((resolve, reject) => {
+          this.gateway.once('error', reject);
+          this.gateway.listen(port, '127.0.0.1', () => { this.gatewayReady = true; resolve(); });
+        });
+        break;
+      } catch (e) {
+        if (e && e.code === 'EADDRINUSE' && attempt < 8) {
+          this._compLog('gateway', 'port in use, retry', String(attempt + 1));
+          await new Promise(r => setTimeout(r, 750));
+          continue;
+        }
+        this.gatewayReady = false;
+        this._compFail('gateway', e && e.code === 'EADDRINUSE' ? new Error('网关端口 ' + port + ' 被其他程序占用（不是 Arena 的进程，未误杀）') : e);
+        throw e;
+      }
+    }
+    this.browserReady = true;
+    this._compOk('gateway');
+    this._compLog('gateway', 'listening', '127.0.0.1:' + port);
+  }
+  _sendSse(res, obj, extraHeaders = {}) {
+    const payload = 'event: message\ndata: ' + JSON.stringify(obj) + '\n\n';
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
+      'Content-Length': Buffer.byteLength(payload), ...extraHeaders,
+    });
+    res.end(payload);
+  }
+  async _handleGateway(req, res) {
+    try {
+      const u = new URL(req.url || '/', 'http://127.0.0.1');
+      if (u.pathname === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true, extReady: this.extReady, extInfo: this.extInfo, extBrowser: this.extBrowser || null,
+          gatewayPort: this.settings.gatewayPort, browserMode: this.settings.browserMode,
+          windowsReady: this.windowsReady, tunnel: !!this.publicUrl,
+        }));
+      }
+      const isWindows = u.pathname === '/windows' || u.pathname.startsWith('/windows/');
+      const isBrowser = u.pathname === '/browser' || u.pathname.startsWith('/browser/')
+        ;
+      if (!isWindows && !isBrowser) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'not found' }));
+      }
+      const rec = this._authRecord(req);
+      if (!rec) {
+        this._audit({ tool: '(auth)', path: u.pathname, result: '401 unauthorized/expired/revoked' });
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'unauthorized: token 无效、已过期或已被吊销' }));
+      }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const rawBody = Buffer.concat(chunks);
+      let body = {};
+      try { body = JSON.parse(rawBody.toString('utf8') || '{}'); } catch {}
+      const isToolCall = body.method === 'tools/call';
+      const toolName = isToolCall && body.params ? body.params.name : null;
+      const toolArgs = isToolCall && body.params ? body.params.arguments : null;
+      if (isToolCall) {
+        const verdict = await this._authorizeTool(rec, toolName, toolArgs);
+        if (!verdict.ok) {
+          this._audit({ tool: toolName, result: 'denied: ' + verdict.reason, approved: verdict.approved });
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: verdict.reason } });
+        }
+        var approvedFlag = verdict.approved;
+        const activity = this.activityHandler;
+        if (isCapsuleTool(toolName) && activity) {
+          let ended = false;
+          const endActivity = () => {
+            if (ended) return;
+            ended = true;
+            try { activity({ phase: 'end', tool: toolName }); } catch {}
+          };
+          res.once('finish', endActivity);
+          res.once('close', endActivity);
+          try { activity({ phase: 'start', tool: toolName, args: toolArgs }); } catch {}
+        }
+      }
+      // 浏览器桥：内部处理
+      if (isBrowser) {
+        if (body.method === 'initialize') {
+          const sid = crypto.randomBytes(12).toString('hex');
+          return this._sendSse(res, {
+            jsonrpc: '2.0', id: body.id,
+            result: { protocolVersion: '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'arena-browser-extension', version: '2.0.0' } },
+          }, { 'mcp-session-id': sid });
+        }
+        if (body.method === 'tools/list') {
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { tools: BROWSER_TOOLS } });
+        }
+        if (body.method === 'tools/call') {
+          try {
+            const text = await this._callBrowserTool(toolName, toolArgs || {});
+            this._audit({ tool: toolName, result: 'ok', approved: approvedFlag });
+            return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }] } });
+          } catch (e) {
+            this._audit({ tool: toolName, result: 'error: ' + String(e.message || e).slice(0, 160), approved: approvedFlag });
+            return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ERROR: ' + String(e.message || e) }] } });
+          }
+        }
+        if (body.method === 'notifications/initialized') { res.writeHead(202); return res.end(); }
+        return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'method not found: ' + body.method } });
+      }
+      const backendPort = this.settings.windowsPort;
+      const rest = (isWindows ? u.pathname.slice('/windows'.length)
+        : u.pathname.replace(/^\/browser/, '')) || '/mcp';
+      const headers = { ...req.headers };
+      headers.host = '127.0.0.1:' + backendPort;
+      if (isWindows) headers.authorization = 'Bearer ' + this.internalToken;
+      else delete headers.authorization;
+      delete headers['x-api-key'];
+      headers['content-length'] = String(rawBody.length);
+      const upstream = http.request({
+        host: '127.0.0.1', port: backendPort, method: req.method, path: rest + u.search, headers,
+      }, (up) => {
+        const outHeaders = { ...up.headers };
+        delete outHeaders['transfer-encoding'];
+        delete outHeaders.connection;
+        res.writeHead(up.statusCode || 502, outHeaders);
+        up.pipe(res);
+        up.on('end', () => {
+          if (isToolCall) { this._audit({ tool: toolName, result: 'http ' + up.statusCode, approved: approvedFlag }); }
+        });
+      });
+      upstream.on('error', (err) => {
+        if (isToolCall) this._audit({ tool: toolName, result: 'upstream error: ' + err.message, approved: approvedFlag });
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'upstream unavailable: ' + err.message }));
+        } else { try { res.end(); } catch {} }
+      });
+      req.on('aborted', () => { try { upstream.destroy(); } catch {} });
+      upstream.end(rawBody);
+    } catch (error) {
+      try {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: String(error.message || error) }));
+      } catch {}
+    }
+  }
+  _compLog(kind, event, detail) { this.log('[comp:' + kind + '] ' + event + (detail ? ' ' + detail : '')); }
+  _compOk(kind) {
+    const c = this._comp[kind]; if (!c) return;
+    if (c.state !== 'ready') this._compLog(kind, 'ready', c.fails ? ('after ' + c.fails + ' failed attempt(s)') : '');
+    c.state = 'ready'; c.error = ''; c.fails = 0; c.streak = 0; c.lastOk = Date.now();
+  }
+  _compFail(kind, err) {
+    const c = this._comp[kind]; if (!c) return;
+    c.state = 'failed'; c.error = String((err && err.message) || err || 'unknown');
+    this._compLog(kind, 'failed', c.error);
+  }
+  _restartDelay(kind) {
+    const fails = (this._comp[kind] && this._comp[kind].fails) || 0;
+    return Math.min(60000, 2500 * Math.pow(2, Math.min(fails, 5))); // 2.5s 起翻倍，上限 60s
+  }
+  _portOpen(port, timeoutMs = 2500) {
+    return new Promise((resolve) => {
+      const s = net.connect({ host: '127.0.0.1', port });
+      const done = (v) => { try { s.destroy(); } catch {} resolve(v); };
+      s.setTimeout(timeoutMs);
+      s.once('connect', () => done(true));
+      s.once('timeout', () => done(false));
+      s.once('error', () => done(false));
+    });
+  }
+  _guardStart(kind, fn) {
+    if (this._compStarting[kind]) return this._compStarting[kind];
+    const p = (async () => { try { return await fn(); } finally { if (this._compStarting[kind] === p) delete this._compStarting[kind]; } })();
+    this._compStarting[kind] = p;
+    return p;
+  }
+  _startWatchdog() {
+    if (this._watchdog) return;
+    this._watchdog = setInterval(() => { this._watchdogTick().catch((e) => this.log('watchdog error: ' + String(e.message || e))); }, 15000);
+    if (this._watchdog.unref) this._watchdog.unref();
+    this._compLog('watchdog', 'started', 'interval=15s');
+  }
+  _stopWatchdog() {
+    if (this._watchdog) { clearInterval(this._watchdog); this._watchdog = null; this._compLog('watchdog', 'stopped'); }
+  }
+  async _watchdogTick() {
+    if (this._wdBusy || !this.wantRunning || this._stopping) return;
+    this._wdBusy = true;
+    try {
+      // 网关（含浏览器桥）：进程内服务，探活失败两次才重启它自己
+      if (this.gatewayReady) {
+        if (await this._portOpen(this.settings.gatewayPort)) { this._comp.gateway.streak = 0; this.browserReady = true; }
+        else if (++this._comp.gateway.streak >= 2) {
+          this._compFail('gateway', new Error('health probe failed x2, restarting gateway only'));
+          this.gatewayReady = false; this.browserReady = false;
+          try { if (this.extSocket) this.extSocket.destroy(); } catch {}
+          try { if (this.gateway) this.gateway.close(); } catch {}
+          this.gateway = null;
+          this._scheduleRestart('gateway');
+        }
+      } else if (!this._compStarting.gateway) this._scheduleRestart('gateway');
+      // 电脑操作：活着但端口死了/启动超时 -> 只杀它并拉起
+      const win = this.windows;
+      if (win && win.exitCode === null) {
+        if (this.windowsReady) {
+          if (await this._portOpen(this.settings.windowsPort)) this._comp.windows.streak = 0;
+          else if (++this._comp.windows.streak >= 2) {
+            this._compFail('windows', new Error('port probe failed x2, restarting windows-mcp only'));
+            this.windowsReady = false;
+            await this._killChild('windows');
+            this._scheduleRestart('windows');
+          }
+        } else if (this._windowsStartedAt && Date.now() - this._windowsStartedAt > 330000) {
+          this._compFail('windows', new Error('start timeout >330s, restarting windows-mcp only'));
+          await this._killChild('windows');
+          this._scheduleRestart('windows');
+        }
+      } else if (!this._compStarting.windows) this._scheduleRestart('windows');
+      // 公网隧道按当前方式看护（切换中不插手，避免把旧/新隧道互相杀掉）
+      if (this._switchState) { /* switching: watchdog stands by */ }
+      else if (this.settings.tunnelMode === 'server') {
+        if (this.relayConnected) { this._comp.server.streak = 0; this._compOk('server'); if (!this._committedUrl()) this.publicUrl = this.settings.serverUrl; }
+        else if (!this._compStarting.server) this._scheduleRestart('server');
+      }
+      else if (this.settings.tunnelMode === 'tailscale') {
+        const info = await this.probeTailscale(true);
+        if (info.running) { this._comp.tailscale.streak = 0; this._compOk('tailscale'); if (!this._committedUrl()) this.publicUrl = 'https://' + info.dnsName + (info.port && info.port !== 443 ? ':' + info.port : ''); }
+        else if (!this._compStarting.tailscale) this._scheduleRestart('tailscale');
+      } else {
+      // CF 隧道：活着但一直没地址 -> 只杀它并拉起；没进程 -> 拉起
+      const cf = this.cloudflared;
+      if (cf && cf.exitCode === null) {
+        if (this._committedUrl()) this._comp.cloudflared.streak = 0;
+        else if (this._cfStartedAt && Date.now() - this._cfStartedAt > 90000) {
+          this._compFail('cloudflared', new Error('no tunnel url >90s, restarting cloudflared only'));
+          await this._killChild('cloudflared');
+          this._scheduleRestart('cloudflared');
+        }
+      } else if (!this._compStarting.cloudflared) this._scheduleRestart('cloudflared');
+      }
+      // 浏览器桥随网关；扩展没连只是等浏览器打开，不算故障、不重启
+      this.browserReady = this.gatewayReady;
+      this._comp.browser.state = this.extReady ? 'ready' : (this.gatewayReady ? 'waiting-ext' : 'failed');
+      this._comp.browser.error = this.extReady ? '' : '等扩展连接（打开 Chrome/Edge）';
+    } finally { this._wdBusy = false; }
+  }
+  async _killStale(kind) {
+    // 只清 Arena 自己的旧进程：可执行路径必须在 runtimeDir 内（CF 精确到 bin\\cloudflared.exe），
+    // 命令行还要带对应特征；其他程序一律不碰。保留当前跟踪的子进程。
+    const keepPid = kind === 'cloudflared'
+      ? (this.cloudflared && this.cloudflared.pid) || 0
+      : (this.windows && this.windows.pid) || 0;
+    const script = kind === 'cloudflared'
+      ? "$exe=Join-Path $env:MCP_RUNTIME_DIR 'bin\\cloudflared.exe'; Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | Where-Object { $_.ProcessId -ne [int]$env:MCP_KEEP_PID -and $_.ExecutablePath -and $_.ExecutablePath.Equals($exe,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -and $_.CommandLine.Contains('tunnel') -and $_.CommandLine.Contains($env:MCP_GATEWAY_PORT) } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; Write-Output $_.ProcessId } catch {} }"
+      : "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne [int]$env:MCP_KEEP_PID -and $_.Name -match '^(uv|python|pythonw|windows-mcp)' -and $_.CommandLine -and $_.CommandLine.Contains('windows-mcp') -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:MCP_RUNTIME_DIR,[StringComparison]::OrdinalIgnoreCase)) -or $_.CommandLine.Contains($env:MCP_RUNTIME_DIR)) } | Sort-Object ProcessId -Descending | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; Write-Output $_.ProcessId } catch {} }";
+    await new Promise((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true, timeout: 15000, env: { ...process.env, MCP_RUNTIME_DIR: this.runtimeDir, MCP_GATEWAY_PORT: String(this.settings.gatewayPort), MCP_KEEP_PID: String(keepPid) } }, (err, stdout) => {
+        const pids = String(stdout || '').trim();
+        if (pids) this._compLog(kind, 'killed stale orphan pid', pids.replace(/\s+/g, ','));
+        if (err) this._compLog(kind, 'stale cleanup error', String(err.message || err));
+        resolve();
+      });
+    });
+    if (kind === 'windows') {
+      // 等端口真正释放；还占着说明是别的程序，不误杀，如实报错
+      for (let i = 0; i < 10; i++) {
+        if (!(await this._portOpen(this.settings.windowsPort, 800))) return true;
+        await sleep(500);
+      }
+      this._compLog('windows', 'port still occupied after orphan cleanup', String(this.settings.windowsPort));
+      return false;
+    }
+    await sleep(400);
+    return true;
+  }
+  _patchWindowsMcp() {
+    try {
+      const root=path.join(this.runtimeDir,'cache','archive-v0');
+      const stack=[root]; let patched=0;
+      while(stack.length){ const dir=stack.pop(); let ents=[]; try{ents=fs.readdirSync(dir,{withFileTypes:true});}catch{continue;}
+        for(const e of ents){ const p=path.join(dir,e.name); if(e.isDirectory()){stack.push(p);continue;}
+          if(e.name!=='service.py'||!p.includes('windows_mcp')) continue;
+          const aiCursor=path.join(path.dirname(p),'ai_cursor.py');
+          const aiSrc=path.join(__dirname,'ai-cursor.py');
+          if(fs.existsSync(aiSrc)){const want=fs.readFileSync(aiSrc,'utf8'); if(!fs.existsSync(aiCursor)||fs.readFileSync(aiCursor,'utf8')!==want){fs.writeFileSync(aiCursor,want); patched++;}}
+          // 旧蓝色 overlay/consent 模块无引用，彻底删，防重建后复活
+          for(const dead of ['control_overlay.py','control_overlay_art.py','flash_overlay.py','control_consent.py','overlay_bitmap.py']){const dp=path.join(path.dirname(p),dead); if(fs.existsSync(dp)){fs.rmSync(dp,{force:true}); patched++;}}
+          let t=fs.readFileSync(p,'utf8'); const o=t;
+          t=t.split('uia.Click(x, y)').join('uia.Click(x, y, waitTime=0.05)');
+          t=t.split('uia.RightClick(x, y)').join('uia.RightClick(x, y, waitTime=0.05)');
+          t=t.split('uia.MiddleClick(x, y)').join('uia.MiddleClick(x, y, waitTime=0.05)');
+          t=t.replace('else 0.5)','else 0.05)');
+          const di=t.indexOf('def drag'); if(di>=0){ const si=t.indexOf('sleep(0.5)',di); if(si>=0) t=t.slice(0,si)+'sleep(0)'+t.slice(si+10); }
+          t=t.split('interval = 0.01 if effective_duration is None').join('interval = 0.002 if effective_duration is None');
+          t=t.split('interval = 0.005 if effective_duration is None').join('interval = 0.002 if effective_duration is None');
+          t=t.split('max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))').join('max(1, min(32, max(abs(x - cx), abs(y - cy)) // 30))');
+          t=t.split('sleep(0.003)').join('sleep(0)');
+          t=t.split('sleep(0.001)').join('sleep(0)');
+          t=t.split('uia.PressMouse(cx, cy, waitTime=0.05)').join('uia.PressMouse(cx, cy, waitTime=0.01)');
+          t=t.split('uia.ReleaseMouse(waitTime=0.05)').join('uia.ReleaseMouse(waitTime=0.01)');
+          t=t.split('cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)').join('cx + round((x - cx) * (1 - (1 - step / steps) ** 2)), cy + round((y - cy) * (1 - (1 - step / steps) ** 2))');
+          t=t.split('uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)').join('uia.SetCursorPos(cx + round((x - cx) * (1 - (1 - step / steps) ** 2)), cy + round((y - cy) * (1 - (1 - step / steps) ** 2)))');
+          if(t!==o){fs.writeFileSync(p,t);patched++;} } }
+        // 已彻底删除 Windows-MCP 的 control_overlay / control_consent / flash_overlay 模块（见包内 __main__.py、service.py），
+        // 不再运行时打补丁；顶部胶囊和高危红胶囊由桌面壳负责。
+      if(patched) this._compLog('windows','click/drag wait patched',String(patched));
+    } catch(e){ this._compLog('windows','click patch failed',String(e.message||e)); }
+  }
+  async startWindowsMcp() {
+    if (this.windows && this.windows.exitCode === null) {
+      try {
+        await this._waitPort(this.settings.windowsPort, 10000, this.windows);
+        this.windowsReady = true; this._compOk('windows'); return;
+      } catch (e) {
+        this._compLog('windows', 'existing child unhealthy, killing it', String(e.message || e));
+        await this._killChild('windows');
+      }
+    }
+    const uv = path.join(this.runtimeDir, 'uv', 'uv.exe');
+    if (!fs.existsSync(uv)) { const e = new Error('缺少 uv.exe：' + uv); this._compFail('windows', e); throw e; }
+    const portFree = await this._killStale('windows');
+    if (!portFree) { const e = new Error('电脑操作端口 ' + this.settings.windowsPort + ' 被其他程序占用（不是 Arena 的进程，未误杀）'); this._compFail('windows', e); throw e; }
+    this._patchWindowsMcp(); const out = this._openLog(this._logFile('windows-mcp.log'));
+    const args = ['tool', 'run', 'windows-mcp', 'serve', '--transport', 'streamable-http', '--host', '127.0.0.1',
+      '--port', String(this.settings.windowsPort), '--auth-key', this.internalToken, '--language', 'zh-CN', '--stateless-http', '--control']; // 同意框由 [control] consent_countdown_seconds=0 关闭，蓝色横幅由 _patchWindowsMcp() 置空
+    const child = spawn(uv, args, { cwd: this.runtimeDir, env: this._uvEnv(), windowsHide: true, stdio: ['ignore', out, out] });
+    this.windows = child;
+    this._windowsStartedAt = Date.now();
+    this._comp.windows.state = 'starting';
+    this._compLog('windows', 'starting', 'pid=' + child.pid);
+    child.on('exit', (code) => {
+      if (this.windows === child) {
+        this.windowsReady = false; this.windows = null;
+        this._compFail('windows', new Error('windows-mcp exited ' + code));
+        if (this.wantRunning && !this._stopping) this._scheduleRestart('windows');
+      }
+    });
+    child.on('error', (err) => { this.lastError = 'windows-mcp: ' + err.message; this._compFail('windows', err); });
+    try {
+      await this._waitPort(this.settings.windowsPort, 300000, child);
+    } catch (e) {
+      this._compFail('windows', e);
+      if (this.windows === child) await this._killChild('windows');
+      if (this.wantRunning && !this._stopping) this._scheduleRestart('windows');
+      throw e;
+    }
+    this.windowsReady = true;
+    this._compOk('windows');
+  }
+  async startBrowserBridge() { this.browserReady = true; }
+  async startCloudflared(opts = {}) {
+    const gen = opts.gen != null ? opts.gen : this._tunnelGen;
+    if (this.cloudflared && this.cloudflared.exitCode === null && this._committedUrl() && this.settings.tunnelMode==='cf' && !opts.forceNew) { this._compOk('cloudflared'); return this.publicUrl; }
+    if (this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl && this._urlMatchesMode('cf',this._cfUrl) && !opts.forceNew) { this._compOk('cloudflared'); return this._cfUrl; }
+    if (Date.now() < (this._cfRateLimitedUntil || 0)) { const mins = Math.max(1, Math.ceil((this._cfRateLimitedUntil - Date.now()) / 60000)); const e = new Error('Cloudflare 临时隧道限流（HTTP 429），冷却中约 ' + mins + ' 分钟，不反复重试；请用 Tailscale/直达服务器'); this._compFail('cloudflared', e); throw e; }
+    if (opts.forceNew && this.cloudflared && this.cloudflared.exitCode === null) { await this._killChild('cloudflared'); this._cfUrl = ''; }
+    await this._killStale('cloudflared');
+    return new Promise((resolve, reject) => {
+      const exe = path.join(this.runtimeDir, 'bin', 'cloudflared.exe');
+      if (!fs.existsSync(exe)) { const e = new Error('缺少 cloudflared.exe：' + exe); this._compFail('cloudflared', e); reject(e); return; }
+      if (this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl && !opts.forceNew) { resolve(this._cfUrl); return; }
+      this.cloudflaredLog = '';
+      const args = ['tunnel', '--url', 'http://127.0.0.1:' + this.settings.gatewayPort, '--no-autoupdate', '--protocol', 'http2'];
+      const child = spawn(exe, args, { cwd: this.runtimeDir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      this.cloudflared = child;
+      this._cfStartedAt = Date.now();
+      this._comp.cloudflared.state = 'starting';
+      this._compLog('cloudflared', 'starting', 'pid=' + child.pid);
+      let resolved = false;
+      const timer = setTimeout(() => {
+        if (resolved) return;
+        resolved = true; try { child.kill(); } catch {}
+        const e = new Error('Cloudflare 隧道 60 秒内未返回地址：' + (this.cloudflaredLog.slice(-220) || '无输出'));
+        this._compFail('cloudflared', e);
+        reject(e);
+      }, 60000);
+      const onData = (chunk) => {
+        const text = String(chunk || '').replace(/\x1b\[[0-9;]*m/g, '');
+        this.cloudflaredLog = (this.cloudflaredLog + text).slice(-8000);
+        try { fs.appendFileSync(this._logFile('cloudflared.log'), text); } catch {}
+        const mm = this.cloudflaredLog.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+        if (mm && this.cloudflared === child) this._cfUrl = mm[0];
+        // 地址出现不算通：等 Registered tunnel connection 才算隧道真建立
+        if (this._cfUrl && /Registered tunnel connection/.test(this.cloudflaredLog) && this.cloudflared === child) {
+          this._cfRateLimitedUntil = 0;
+          if (this.settings.tunnelMode === 'cf' && !this._switchState && gen === this._tunnelGen) this.publicUrl = this._cfUrl;
+          this._compOk('cloudflared');
+          if (!resolved) { resolved = true; clearTimeout(timer); resolve(this._cfUrl); }
+        }
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.on('error', (err) => { this._compFail('cloudflared', err); if (!resolved) { resolved = true; clearTimeout(timer); reject(err); } });
+      child.on('exit', (code) => {
+        const rateLimited = /quick tunnel provisioning failed with status 429|status 429/i.test(this.cloudflaredLog || '');
+        if (rateLimited) this._cfRateLimitedUntil = Date.now() + 10 * 60 * 1000;
+        const exitMsg = rateLimited ? 'Cloudflare 临时隧道限流（HTTP 429），已进入 10 分钟冷却，不反复重试' : 'cloudflared 退出（code ' + code + '）';
+        if (this.cloudflared === child) {
+          this.cloudflared = null;
+          const deadUrl = this._cfUrl; this._cfUrl = '';
+          if (this.publicUrl === deadUrl) this.publicUrl = '';
+          this._compFail('cloudflared', new Error(exitMsg));
+          if (!rateLimited && this.wantRunning && !this._stopping && !this._switchState && this.settings.tunnelMode === 'cf') this._scheduleRestart('cloudflared');
+        }
+        if (!resolved) { resolved = true; clearTimeout(timer); reject(new Error(exitMsg)); }
+      });
+    });
+  }
+
+  _tailscaleExe() {
+    const cands = [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Tailscale', 'tailscale.exe')];
+    for (const c of cands) if (fs.existsSync(c)) return c;
+    return '';
+  }
+  _runTs(args, timeout = 30000) {
+    const exe = this._tailscaleExe();
+    if (!exe) return Promise.reject(new Error('未安装 Tailscale'));
+    return new Promise((resolve, reject) => {
+      execFile(exe, args, { windowsHide: true, timeout }, (err, stdout, stderr) => {
+        const out = String(stdout || ''), er = String(stderr || '');
+        if (err) { const e = new Error((er || out || err.message).trim().slice(0, 400)); e.stdout = out; e.stderr = er; reject(e); }
+        else resolve({ stdout: out, stderr: er });
+      });
+    });
+  }
+  async probeTailscale(force = false) {
+    if (!force && Date.now() - this.tsInfo.checkedAt < 10000) return this.tsInfo;
+    if (this._tsProbing) return this._tsProbing;
+    this._tsProbing = (async () => {
+      const info = { installed: !!this._tailscaleExe(), loggedIn: false, dnsName: '', port: 0, running: false, error: '', checkedAt: Date.now() };
+      if (!info.installed) { info.error = '未安装 Tailscale'; this.tsInfo = info; return info; }
+      try {
+        const st = JSON.parse((await this._runTs(['status', '--json'], 15000)).stdout);
+        info.loggedIn = st.BackendState === 'Running';
+        info.dnsName = String((st.Self && st.Self.DNSName) || '').replace(/\.$/, '');
+        if (!info.loggedIn) info.error = 'Tailscale 未登录（状态 ' + (st.BackendState || '未知') + '）';
+        else {
+          const serve = JSON.parse((await this._runTs(['serve', 'status', '--json'], 15000)).stdout || '{}');
+          const web = serve.Web || {}, allow = serve.AllowFunnel || {};
+          for (const [hostPort, cfg] of Object.entries(web)) {
+            const handlers = (cfg && cfg.Handlers) || {};
+            for (const h of Object.values(handlers)) {
+              if (h && String(h.Proxy || '') === 'http://127.0.0.1:' + this.settings.gatewayPort && allow[hostPort]) {
+                info.port = Number(hostPort.split(':').pop()) || 443;
+                info.running = true;
+              }
+            }
+          }
+        }
+      } catch (e) { info.error = String(e.message || e).slice(0, 300); }
+      this.tsInfo = info;
+      return info;
+    })();
+    try { return await this._tsProbing; } finally { this._tsProbing = null; }
+  }
+  async startTailscale(opts = {}) {
+    const commit = !opts.noCommit;
+    const info = await this.probeTailscale(true);
+    if (!info.installed) { const e = new Error('未安装 Tailscale：点 Tailscale 行「使用方法」下载安装'); this._compFail('tailscale', e); throw e; }
+    if (!info.loggedIn) { const e = new Error(info.error || 'Tailscale 未登录：先打开 Tailscale 登录'); this._compFail('tailscale', e); throw e; }
+    if (info.running) {
+      const url = 'https://' + info.dnsName + (info.port !== 443 ? ':' + info.port : '');
+      if (commit && this.settings.tunnelMode === 'tailscale' && !this._switchState) this.publicUrl = url;
+      this._compOk('tailscale'); this._compLog('tailscale', 'already funnel', url);
+      return url;
+    }
+    // 选空闲 Funnel 端口，绝不覆盖已有配置（如 MuseLink 的 443）
+    let used = new Set();
+    try {
+      const serve = JSON.parse((await this._runTs(['serve', 'status', '--json'], 15000)).stdout || '{}');
+      for (const k of Object.keys(serve.Web || {})) used.add(Number(k.split(':').pop()));
+      for (const k of Object.keys(serve.TCP || {})) used.add(Number(k));
+    } catch {}
+    const port = [8443, 10000].find(x => !used.has(x));
+    if (!port) { const e = new Error('Tailscale Funnel 端口 8443/10000 都被占用，未覆盖现有配置'); this._compFail('tailscale', e); throw e; }
+    this._comp.tailscale.state = 'starting';
+    this._compLog('tailscale', 'starting funnel', 'https=' + port + ' -> 127.0.0.1:' + this.settings.gatewayPort);
+    try {
+      await this._runTs(['funnel', '--bg', '--yes', '--https=' + port, 'http://127.0.0.1:' + this.settings.gatewayPort], 60000);
+    } catch (e) {
+      const msg = String(e.message || e);
+      const hint = /funnel/i.test(msg) && /(not enabled|enable|permission|denied)/i.test(msg)
+        ? 'Tailscale Funnel 未开启：按「使用方法」在管理后台开启 Funnel 后重试。' + msg : msg;
+      const er = new Error(hint.slice(0, 400)); this._compFail('tailscale', er); throw er;
+    }
+    const after = await this.probeTailscale(true);
+    if (!after.running) { const e = new Error('Funnel 已执行但未确认生效：' + (after.error || 'serve 状态无 Arena 入口')); this._compFail('tailscale', e); throw e; }
+    const url = 'https://' + after.dnsName + (after.port !== 443 ? ':' + after.port : '');
+    if (commit && this.settings.tunnelMode === 'tailscale' && !this._switchState) this.publicUrl = url;
+    this._compOk('tailscale'); this._compLog('tailscale', 'funnel ready', url);
+    return url;
+  }
+  async stopTailscale() {
+    // 只关 Arena 网关对应的 Funnel 入口，不碰 MuseLink 等其他配置
+    const info = await this.probeTailscale(true).catch(() => this.tsInfo);
+    if (info && info.running && info.port) {
+      try { await this._runTs(['funnel', '--https=' + info.port, 'off'], 30000); this._compLog('tailscale', 'funnel off', 'https=' + info.port); }
+      catch (e) { this._compLog('tailscale', 'funnel off error', String(e.message || e)); }
+      await this.probeTailscale(true).catch(() => {});
+    }
+    if (this._urlMatchesMode('tailscale', this.publicUrl)) this.publicUrl = '';
+    this._comp.tailscale.state = 'stopped';
+  }
+
+  saveServerConfig(patch = {}) {
+    const url = String(patch.url || '').trim().replace(/\/+$/, '');
+    if (url && !/^https:\/\/[^\s/]+$/i.test(url)) throw new Error('直达服务器地址必须是 https://域名 形式');
+    if (url) this.saveSettings({ serverUrl: url });
+    const key = String(patch.key || '').trim();
+    if (key) {
+      this.serverKey = key;
+      const tmp = this.serverFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ key }), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, this.serverFile);
+      try { execFile('icacls', [this.serverFile, '/inheritance:r', '/grant:r', (process.env.USERNAME || '') + ':F'], () => {}); } catch {}
+    }
+    return { url: this.settings.serverUrl, hasKey: !!this.serverKey };
+  }
+  _relaySend(obj) {
+    if (!this.relay || this.relay.destroyed) return false;
+    const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+    const mask = crypto.randomBytes(4);
+    let header;
+    if (payload.length < 126) { header = Buffer.alloc(2); header[1] = 0x80 | payload.length; }
+    else if (payload.length < 65536) { header = Buffer.alloc(4); header[1] = 0x80 | 126; header.writeUInt16BE(payload.length, 2); }
+    else { header = Buffer.alloc(10); header[1] = 0x80 | 127; header.writeBigUInt64BE(BigInt(payload.length), 2); }
+    header[0] = 0x81;
+    const masked = Buffer.alloc(payload.length);
+    for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
+    try { this.relay.write(Buffer.concat([header, mask, masked])); return true; } catch { return false; }
+  }
+  _relayForward(msg) {
+    const body = Buffer.from(msg.body_b64 || '', 'base64');
+    const headers = { ...(msg.headers || {}) };
+    headers.host = '127.0.0.1:' + this.settings.gatewayPort;
+    headers['content-length'] = String(body.length);
+    const up = http.request({ host: '127.0.0.1', port: this.settings.gatewayPort, method: msg.method || 'GET', path: msg.path || '/', headers }, (res) => {
+      let first = true;
+      res.on('data', (chunk) => {
+        this._relaySend({ type: 'res', id: msg.id, status: first ? res.statusCode : undefined, headers: first ? res.headers : undefined, chunk_b64: chunk.toString('base64'), final: false });
+        first = false;
+      });
+      res.on('end', () => this._relaySend({ type: 'res', id: msg.id, status: first ? res.statusCode : undefined, headers: first ? res.headers : undefined, chunk_b64: '', final: true }));
+    });
+    up.on('error', (e) => this._relaySend({ type: 'res', id: msg.id, status: 502, headers: { 'content-type': 'application/json' }, chunk_b64: Buffer.from(JSON.stringify({ ok: false, error: 'gateway unavailable: ' + e.message })).toString('base64'), final: true }));
+    up.end(body);
+  }
+  async startServerRelay(opts = {}) {
+    const url = String(this.settings.serverUrl || '').replace(/\/+$/, '');
+    if (!url) { const e = new Error('未填直达服务器地址：点直达服务器「使用方法」填写'); this._compFail('server', e); throw e; }
+    if (!this.serverKey) { const e = new Error('未填直达服务器密钥：点直达服务器「使用方法」填写'); this._compFail('server', e); throw e; }
+    if (this.relayConnected && this.relay && !this.relay.destroyed) { this._compOk('server'); return url; }
+    this._comp.server.state = 'starting';
+    const u = new URL(url + '/relay/connect');
+    const lib = u.protocol === 'https:' ? https : http;
+    await new Promise((resolve, reject) => {
+      let done = false; const fin = (e) => { if (!done) { done = true; e ? reject(e) : resolve(); } };
+      const key = crypto.randomBytes(16).toString('base64');
+      const req = lib.request({ host: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80), path: u.pathname, method: 'GET',
+        headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': key, 'X-Relay-Key': this.serverKey } });
+      req.setTimeout(20000, () => { req.destroy(); fin(new Error('直达服务器连接超时')); });
+      req.on('upgrade', (res, socket) => {
+        this.relay = socket; this.relayConnected = true;
+        socket.setNoDelay(true);
+        let buf = Buffer.alloc(0); let frag = [];
+        socket.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          while (buf.length >= 2) {
+            const finBit = buf[0] & 0x80; const op = buf[0] & 0x0f; let ln = buf[1] & 0x7f; let off = 2;
+            if (ln === 126) { if (buf.length < 4) return; ln = buf.readUInt16BE(2); off = 4; }
+            else if (ln === 127) { if (buf.length < 10) return; ln = Number(buf.readBigUInt64BE(2)); off = 10; }
+            if (buf.length < off + ln) return;
+            const payload = buf.slice(off, off + ln); buf = buf.slice(off + ln);
+            if (op === 9) { // ping -> pong (masked client frame)
+              const mask = crypto.randomBytes(4); const m = Buffer.alloc(payload.length);
+              for (let i = 0; i < payload.length; i++) m[i] = payload[i] ^ mask[i % 4];
+              try { socket.write(Buffer.concat([Buffer.from([0x8a, 0x80 | payload.length]), mask, m])); } catch {}
+              continue;
+            }
+            if (op === 8) { try { socket.destroy(); } catch {} return; }
+            frag.push(payload);
+            if (finBit) {
+              const text = Buffer.concat(frag).toString('utf8'); frag = [];
+              try { const msg = JSON.parse(text); if (msg.type === 'req') this._relayForward(msg); } catch {}
+            }
+          }
+        });
+        const onClose = () => {
+          if (this.relay === socket) { this.relay = null; this.relayConnected = false; }
+          this._comp.server.state = 'stopped';
+          if (this.wantRunning && !this._stopping && !this._switchState && this.settings.tunnelMode === 'server') this._scheduleRestart('server');
+        };
+        socket.on('close', onClose); socket.on('error', onClose);
+        this._compOk('server'); this._compLog('server', 'relay connected', url);
+        fin();
+      });
+      req.on('response', (res) => { let b = ''; res.on('data', c => b += c); res.on('end', () => fin(new Error('直达服务器拒绝连接（HTTP ' + res.statusCode + '）' + (b ? '：' + b.slice(0, 120) : '')))); });
+      req.on('error', (e) => fin(new Error('直达服务器连接失败：' + e.message)));
+      req.end();
+    }).catch((e) => { this._compFail('server', e); throw e; });
+    if (!opts.noCommit && this.settings.tunnelMode === 'server' && !this._switchState) this.publicUrl = url;
+    return url;
+  }
+  async stopServerRelay() {
+    const s = this.relay; this.relay = null; this.relayConnected = false;
+    if (s) { try { s.destroy(); } catch {} }
+    if (this.settings.tunnelMode === 'server') this.publicUrl = '';
+    this._comp.server.state = 'stopped';
+  }
+  async setTunnelMode(mode) {
+    mode = ['tailscale','server'].includes(mode) ? mode : 'cf';
+    // 串行队列：连点/快速来回切逐个原子执行，最终状态 = 最后一次点击，中间不出现混合态
+    const run = () => this._setTunnelMode(mode);
+    const p = this._switchQueue.then(run, run);
+    this._switchQueue = p.catch(() => {});
+    return p;
+  }
+  _clearTunnelRestartTimers() {
+    if (!this._restartTimers) return;
+    for (const k of ['cloudflared', 'tailscale', 'server']) {
+      if (this._restartTimers[k]) { clearTimeout(this._restartTimers[k]); this._restartTimers[k] = null; }
+    }
+  }
+  async _stopTunnelKind(kind) {
+    if (kind === 'tailscale') await this.stopTailscale();
+    else if (kind === 'server') await this.stopServerRelay();
+    else { await this._killChild('cloudflared'); await this._killStale('cloudflared'); this._cfUrl = ''; }
+  }
+  async _tryFallbackTunnel(excludeModes, reason) {
+    // 当前隧道已死/目标失败时自动落可用项：Tailscale -> 直达服务器 -> Cloudflare，逐个启动+外部验证，成功才提交
+    const label = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
+    const errors = [];
+    for (const cand of ['tailscale', 'server', 'cf']) {
+      if ((excludeModes || []).includes(cand)) continue;
+      if (cand === 'server' && !(this.settings.serverUrl && this.serverKey)) { errors.push('直达服务器未配置地址/密钥'); continue; }
+      if (cand === 'cf' && Date.now() < (this._cfRateLimitedUntil || 0)) { errors.push('Cloudflare 限流冷却中（HTTP 429）'); continue; }
+      try {
+        this._compLog('tunnel', 'fallback try', cand + ' (reason: ' + String(reason || '').slice(0, 160) + ')');
+        let url = '';
+        if (cand === 'tailscale') url = await this._guardStart('tailscale', () => this.startTailscale({ noCommit: true }));
+        else if (cand === 'server') url = await this._guardStart('server', () => this.startServerRelay({ noCommit: true }));
+        else url = await this._guardStart('cloudflared', () => this.startCloudflared({ forceNew: true }));
+        if (!this._urlMatchesMode(cand, url)) throw new Error('地址与方式不匹配：' + (url || '空'));
+        const healthy = await this._verifyPublicHealth(url, cand === 'cf' ? 15000 : 20000);
+        if (!healthy && cand !== 'cf') throw new Error(label(cand) + ' 地址外部 health 验证未通过：' + url);
+        this.saveSettings({ tunnelMode: cand });
+        this.publicUrl = url;
+        this._compLog('tunnel', 'fallback committed', cand + ' ' + url);
+        for (const other of ['cf', 'tailscale', 'server']) {
+          if (other === cand) continue;
+          try { await this._stopTunnelKind(other); } catch (e) { this._compLog('tunnel', 'fallback stop other failed', other + ': ' + String(e.message || e)); }
+        }
+        this.publicUrl = url; // 停旧隧道不许动已提交地址
+        return { mode: cand, url, errors };
+      } catch (e) {
+        const m = String((e && e.message) || e);
+        errors.push(label(cand) + '：' + m);
+        this._compLog('tunnel', 'fallback failed', cand + ': ' + m);
+        try { await this._stopTunnelKind(cand); } catch {}
+      }
+    }
+    return { mode: '', url: '', errors };
+  }
+  async _setTunnelMode(mode) {
+    const prev = this.settings.tunnelMode;
+    const prevUrl = this._committedUrl();
+    const label = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
+    const kindOf = m => m === 'tailscale' ? 'tailscale' : m === 'server' ? 'server' : 'cloudflared';
+    if (prev === mode && prevUrl && !this._switchState) return this.status();
+    if (prev === mode && this.wantRunning && !this._stopping && !prevUrl) {
+      // 同方式但地址丢了：按当前方式重新拉起并验证，方式不变
+    } else if (prev === mode && !this.wantRunning) {
+      return this.status();
+    }
+    const gen = ++this._tunnelGen;
+    this._switchState = { from: prev, to: mode, startedAt: Date.now() };
+    this._switchError = '';
+    this._clearTunnelRestartTimers();
+    this._compLog('tunnel', 'atomic switch start', prev + '(' + (prevUrl || 'no-url') + ') -> ' + mode);
+    try {
+      if (!this.wantRunning || this._stopping) {
+        // 未启动公网：只改选择并清地址，不留旧隧道冒充新方式
+        await this._stopTunnelKind(prev === mode ? mode : prev).catch(() => {});
+        if (prev !== mode) await this._stopTunnelKind(mode).catch(() => {});
+        this.publicUrl = '';
+        this.saveSettings({ tunnelMode: mode });
+        this._compLog('tunnel', 'atomic switch committed (stopped)', mode);
+        return this.status();
+      }
+      // 1) 先把新隧道拉起并外部验证，旧隧道保持不动（可回滚）
+      let newUrl = '';
+      if (mode === 'tailscale') newUrl = await this._guardStart('tailscale', () => this.startTailscale({ noCommit: true }));
+      else if (mode === 'server') newUrl = await this._guardStart('server', () => this.startServerRelay({ noCommit: true }));
+      else newUrl = await this._guardStart('cloudflared', () => this.startCloudflared({ gen, forceNew: prev !== 'cf' || !prevUrl }));
+      if (!this._urlMatchesMode(mode, newUrl)) throw new Error('新隧道返回地址与方式不匹配：' + (newUrl || '空'));
+      const healthy = await this._verifyPublicHealth(newUrl, mode === 'cf' ? 15000 : 20000);
+      if (!healthy && mode !== 'cf') throw new Error(label(mode) + ' 地址外部 health 验证未通过：' + newUrl);
+      if (!healthy) this._compLog('tunnel', 'public health probe inconclusive (tunnel registered, local gateway ok)', newUrl);
+      if (gen !== this._tunnelGen) throw new Error('切换已被更新的操作取代');
+      // 2) 验证成功才一次性提交：方式 + 地址同时生效
+      this.saveSettings({ tunnelMode: mode });
+      this.publicUrl = newUrl;
+      this._switchState = null;
+      this._compLog('tunnel', 'atomic switch committed', mode + ' ' + newUrl);
+      // 3) 提交后再停旧隧道（停失败只记日志，不影响已提交的一致状态）
+      if (prev !== mode) {
+        try { await this._stopTunnelKind(prev); }
+        catch (e) { this._compLog('tunnel', 'stop old tunnel after commit failed', String(e.message || e)); }
+        // 停旧隧道不许动已提交地址
+        this.publicUrl = newUrl;
+      }
+      return this.status();
+    } catch (e) {
+      // 回滚：原隧道还活着就恢复原样；原隧道已死无可用地址则自动落可用项，不保持死隧道
+      let msg = String((e && e.message) || e);
+      const prevAlive = !!prevUrl && (prev === 'cf' ? !!(this.cloudflared && this.cloudflared.exitCode === null) : prev === 'server' ? !!this.relayConnected : !!this.tsInfo.running);
+      if (this.wantRunning && !this._stopping && !prevAlive) {
+        if (prev !== mode) { try { await this._stopTunnelKind(mode); } catch {} }
+        const fb = await this._tryFallbackTunnel([prev, mode], msg);
+        this._switchState = null;
+        if (fb.mode) {
+          this._switchError = '切换到 ' + label(mode) + ' 失败（' + msg + '），原方式已不可用，已自动落到 ' + label(fb.mode) + '（' + fb.url + '）';
+          this.lastError = this._switchError;
+          this._compLog('tunnel', 'atomic switch fallback', this._switchError);
+          throw new Error(this._switchError);
+        }
+        if (fb.errors.length) msg += '；自动回退也失败：' + fb.errors.join(' | ');
+      } else {
+        this._switchState = null;
+        if (prev !== mode) {
+          try { await this._stopTunnelKind(mode); } catch {}
+        }
+      }
+      this.saveSettings({ tunnelMode: prev });
+      this.publicUrl = prevAlive ? prevUrl : '';
+      this._switchError = '切换到 ' + label(mode) + ' 失败，已保持 ' + label(prev) + (prevAlive && prevUrl ? '（' + prevUrl + '）' : '（当前无可用公网地址）') + '：' + msg;
+      this.lastError = this._switchError;
+      this._compLog('tunnel', 'atomic switch rolled back', this._switchError);
+      throw new Error(this._switchError);
+    } finally {
+      if (this._switchState && this._switchState.to === mode) this._switchState = null;
+    }
+  }
+  _scheduleRestart(kind) {
+    if (!this.wantRunning || this._stopping) return;
+    if (kind === 'cloudflared' && Date.now() < (this._cfRateLimitedUntil || 0)) return; // 429 冷却期不排重试
+    if (this._switchState && ['cloudflared','tailscale','server'].includes(kind)) return;
+    this._restartTimers = this._restartTimers || {};
+    if (this._restartTimers[kind]) return;
+    const delay = this._restartDelay(kind);
+    if (this._comp[kind]) this._comp[kind].fails++;
+    this._compLog(kind, 'restart scheduled', 'in ' + Math.round(delay / 1000) + 's (attempt ' + ((this._comp[kind] && this._comp[kind].fails) || 1) + ')');
+    this._restartTimers[kind] = setTimeout(async () => {
+      this._restartTimers[kind] = null;
+      if (!this.wantRunning || this._stopping) return;
+      try {
+        if (kind === 'cloudflared') { if (this.settings.tunnelMode !== 'cf') return; await this._guardStart(kind, () => this.startCloudflared()); }
+        else if (kind === 'tailscale') { if (this.settings.tunnelMode !== 'tailscale') return; await this._guardStart(kind, () => this.startTailscale()); }
+        else if (kind === 'server') { if (this.settings.tunnelMode !== 'server') return; await this._guardStart(kind, () => this.startServerRelay()); }
+        else if (kind === 'windows') await this._guardStart(kind, () => this.startWindowsMcp());
+        else if (kind === 'gateway') await this._guardStart(kind, () => this.startGateway());
+      } catch (error) {
+        this._compFail(kind, error);
+        if (this.wantRunning && !this._stopping) this._scheduleRestart(kind);
+      }
+    }, delay);
+  }
+  // Arena 启动即调用：只起本地网关（扩展可连、本地浏览器 MCP 可用），不开隧道/Windows-MCP
+  async startBridgeOnly() {
+    this._stopping = false;
+    await this.startGateway();
+    if (this.settings.browserMode === 'bridge') this.browserReady = true;
+    return this.status();
+  }
+  async startAll() {
+    const label0 = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
+    if (this._starting) return this._starting;
+    if (this._switchState) return this.status(); // 切换中不打断、不清状态
+    this._tunnelGen++; this._switchError = '';
+    this.wantRunning = true;
+    this._stopping = false;
+    this.lastError = '';
+    for (const k of Object.keys(this._comp)) { this._comp[k].fails = 0; this._comp[k].streak = 0; }
+    this._startWatchdog();
+    this._starting = (async () => {
+      // 四组件并行独立启动：网关/电脑操作/CF 互不挡路，浏览器桥随网关
+      const jobs = [
+        ['gateway', () => this.startGateway()],
+        ['windows', () => this.startWindowsMcp()],
+        this.settings.tunnelMode === 'tailscale' ? ['tailscale', () => this.startTailscale()] : this.settings.tunnelMode === 'server' ? ['server', () => this.startServerRelay()] : ['cloudflared', () => this.startCloudflared()],
+      ];
+      const results = await Promise.allSettled(jobs.map(([k, fn]) => this._guardStart(k, fn)));
+      this.browserReady = this.gatewayReady;
+      const errs = [];
+      results.forEach((r, i) => {
+        if (r.status === 'rejected') {
+          const kind = jobs[i][0];
+          this._compFail(kind, r.reason);
+          errs.push(kind + ': ' + String((r.reason && r.reason.message) || r.reason));
+          if (this.wantRunning && !this._stopping) this._scheduleRestart(kind); // 失败自愈，不等下次打开
+        }
+      });
+      // 打开时选中隧道起不来（如 CF 429）：自动落可用项，不停在死隧道
+      if (results[2] && results[2].status === 'rejected' && this.wantRunning && !this._stopping) {
+        const prevMode = this.settings.tunnelMode;
+        this._switchState = { from: prevMode, to: 'fallback', startedAt: Date.now() };
+        try {
+          const fb = await this._tryFallbackTunnel([prevMode], String((results[2].reason && results[2].reason.message) || results[2].reason));
+          if (fb.mode) {
+            this._clearTunnelRestartTimers();
+            for (let i = errs.length - 1; i >= 0; i--) if (errs[i].startsWith(jobs[2][0] + ':')) errs.splice(i, 1);
+            this._switchError = label0(prevMode) + ' 启动失败，已自动落到 ' + label0(fb.mode) + '（' + fb.url + '）';
+            this._compLog('tunnel', 'startAll fallback', this._switchError);
+          }
+        } catch (e) { this._compLog('tunnel', 'startAll fallback error', String(e.message || e)); }
+        this._switchState = null;
+      }
+      if (errs.length) {
+        this.lastError = errs.join(' | ');
+        this.log('startAll partial failed (watchdog will self-heal): ' + this.lastError);
+        throw new Error(this.lastError);
+      }
+      this.log('startAll all ready (gateway+windows+browser+' + this.settings.tunnelMode + ')');
+      return this.status();
+    })();
+    try { return await this._starting; } finally { this._starting = null; }
+  }
+  async ensureReady() {
+    if (this._switchState) throw new Error('公网切换中（' + this._switchState.from + ' → ' + this._switchState.to + '），切换完成后再生成冷启动包');
+    const st = this.status();
+    if (st.ready) return st;
+    await this.startAll();
+    return this.status();
+  }
+  async _killChild(name) {
+    const child = this[name];
+    if (!child) return;
+    try {
+      if (name === 'cloudflared') this.cloudflared = null;
+      if (name === 'windows') { this.windows = null; this.windowsReady = false; }
+      
+      const pid = child.pid;
+      if (pid) await new Promise((resolve) => {
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+        setTimeout(resolve, 5000);
+      });
+    } catch {}
+  }
+    // closeGateway=true 时（退出应用）连网关一起关。
+  async stopAll(opts = {}) {
+    this._tunnelGen++; this._switchState = null;
+    this._stopping = true;
+    this.wantRunning = false;
+    this._stopWatchdog();
+    for (const k of Object.keys(this._comp)) { this._comp[k].state = 'stopped'; this._comp[k].streak = 0; }
+    this.log('stopAll: stopping all components' + (opts.closeGateway ? ' + gateway' : ''));
+    if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = null; }
+    if (this._restartTimers) { for (const k of Object.keys(this._restartTimers)) { clearTimeout(this._restartTimers[k]); this._restartTimers[k] = null; } }
+    await this._killStale('windows'); // 先杀 windows-mcp/python 后代（保留 uv 根）
+    await Promise.all([this._killChild('cloudflared'), this._killChild('windows'), this.stopTailscale().catch(() => {}), this.stopServerRelay().catch(() => {})]);
+    await Promise.all([this._killStale('cloudflared'), this._killStale('windows')]);
+    if (await this._portOpen(this.settings.windowsPort, 800)) {
+      this.log('stopAll: windows port still occupied, second cleanup pass');
+      await this._killStale('windows');
+    }
+
+    this.publicUrl = '';
+    this.cloudflaredLog = '';
+    if (opts.closeGateway && this.gateway) {
+      try { if (this.extSocket) this.extSocket.destroy(); } catch {}
+      await new Promise((resolve) => { try { this.gateway.close(() => resolve()); } catch { resolve(); } setTimeout(resolve, 1500); });
+      this.gateway = null; this.gatewayReady = false; this.extReady = false; this.extInfo = null; this.extBrowser = null;
+    }
+    this._stopping = false;
+    this.log('stopAll done: all components stopped');
+    return this.status();
+  }
+  status() {
+    const committedUrl = this._committedUrl();
+    const tunnelRunning = !this._switchState && (this.settings.tunnelMode === 'tailscale' ? !!(this.tsInfo.running && committedUrl) : this.settings.tunnelMode === 'server' ? !!(this.relayConnected && committedUrl) : !!(this.cloudflared && this.cloudflared.exitCode === null && committedUrl));
+    if (Date.now() - this.tsInfo.checkedAt > 15000) this.probeTailscale().catch(() => {});
+    const ready = !!(this.gatewayReady && this.windowsReady && this.browserReady && tunnelRunning);
+    const tokenExp = this.tokenState ? this.tokenState.exp : 0;
+    const tokenState = !tokenExp ? 'permanent' : (Date.now() > tokenExp ? 'expired' : 'active');
+    return {
+      ok: true,
+      running: !!(this.windowsReady || tunnelRunning || false),
+      ready,
+      starting: !!this._starting,
+      gateway: { ready: this.gatewayReady, port: this.settings.gatewayPort, state: this._comp.gateway.state, error: this._comp.gateway.error, fails: this._comp.gateway.fails },
+      windows: { ready: this.windowsReady, running: !!(this.windows && this.windows.exitCode === null), port: this.settings.windowsPort, state: this._comp.windows.state, error: this._comp.windows.error, fails: this._comp.windows.fails },
+      browser: {
+        ready: this.browserReady, mode: this.settings.browserMode, extReady: this.extReady === true, extInfo: this.extInfo, extBrowser: this.extBrowser || null,
+        port: this.settings.gatewayPort, state: this._comp.browser.state, error: this.extReady ? '' : this._comp.browser.error,
+      },
+      tunnel: { running: tunnelRunning, publicUrl: committedUrl, mode: this.settings.tunnelMode, switching: this._switchState ? { ...this._switchState } : null, state: this._switchState ? 'switching' : (this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.state : this.settings.tunnelMode === 'server' ? this._comp.server.state : this._comp.cloudflared.state), error: this._switchError || (this.settings.tunnelMode === 'tailscale' ? (this._comp.tailscale.error || this.tsInfo.error || '') : this.settings.tunnelMode === 'server' ? this._comp.server.error : this._comp.cloudflared.error), fails: this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.fails : this.settings.tunnelMode === 'server' ? this._comp.server.fails : this._comp.cloudflared.fails, tailscale: { ...this.tsInfo }, server: { url: this.settings.serverUrl || '', hasKey: !!this.serverKey, connected: !!this.relayConnected } },
+      publicUrl: committedUrl,
+      auth: {
+        duration: this.settings.authDuration, durationLabel: DURATION_LABEL[this.settings.authDuration],
+        dirMode: this.settings.authDirMode, dir: this.settings.authDir,
+        approveDangerous: this.settings.authApproveDangerous,
+        tokenState, tokenExp, latestExp: tokenExp,
+      },
+      audit: this.audit.slice(-20).reverse(),
+      lastError: (['gateway', 'windows', 'cloudflared', 'tailscale', 'server'].filter(k => this._comp[k].error && this._comp[k].state === 'failed').map(k => k + ': ' + this._comp[k].error).join(' | ')) || this.lastError || '',
+      settings: { ...this.settings },
+    };
+  }
+  defaultColdstartTemplate() {
+    const issued = { duration: this.settings.authDuration, dirMode: this.settings.authDirMode, dir: this.settings.authDir, approveDangerous: this.settings.authApproveDangerous, exp: this.tokenState ? this.tokenState.exp : 0 };
+    const isBridge = true;
+    const windowsTools = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
+    const browserTools = isBridge
+      ? BROWSER_TOOLS.map(t => t.name).join(', ')
+      : 'browser_navigate, browser_tabs, browser_snapshot, browser_click, browser_type, browser_fill_form, browser_press_key, browser_select_option, browser_wait_for, browser_take_screenshot, browser_console_messages, browser_network_requests, browser_evaluate, browser_run_code_unsafe, browser_close 等';
+    const authLine = '授权有效期：' + DURATION_LABEL[issued.duration]
+      + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
+      + '；目录：' + (issued.dirMode === 'folder' ? '仅限 ' + issued.dir : '整机')
+      + (issued.approveDangerous ? '；高危工具（PowerShell/Registry/删除等）需本机弹窗批准' : '')
+      + '。目录外的文件调用会被网关拒绝并说明原因，不要反复重试被拒的工具。';
+    return [
+      '【Arena 冷启动包：本地电脑 MCP 已就绪】',
+      '',
+      '你现在可以通过下面两个 MCP（JSON-RPC over Streamable HTTP）直接操控我的 Windows 电脑。两个端点都需要请求头：',
+      'Authorization: Bearer {{TOKEN}}',
+      '{{AUTH_LINE}}',
+      '',
+      '1) 桌面 / 系统 / 文件 MCP（Windows-MCP）',
+      '   URL: {{BASE}}/windows/mcp',
+      '   工具：{{WINDOWS_TOOLS}}',
+      '   用法：桌面操作前先调用 Snapshot 查看当前窗口/控件/可交互元素（需要视觉上下文可用 Screenshot）；',
+      '   然后用 Click / Type / Move / Scroll / Shortcut 按元素或坐标操作；Wait / WaitFor 等待界面变化；',
+      '   App 用于启动/切换/调整窗口；PowerShell 跑命令和后台任务；FileSystem 读写文件；',
+      '   Clipboard 剪贴板；Process 进程；Registry 注册表；Notification 通知；MultiEdit/MultiSelect 批量操作。',
+      '   每步操作后如果界面可能变化，重新 Snapshot 确认；优先用 PowerShell/FileSystem 完成不需要 GUI 的操作。',
+      '',
+      isBridge ? '2) 浏览器 MCP（自建 Arena MCP Bridge 扩展，直连我正在开的 Chrome/Edge，已登录态可用）' : '2) 浏览器 MCP（自建插件）',
+      '   URL: {{BASE}}/browser/mcp',
+      '   工具：{{BROWSER_TOOLS}}',
+      isBridge
+        ? '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。'
+        : '   用法：先 browser_navigate 或 browser_tabs 打开/切换页面，browser_snapshot 获取页面结构与元素引用；',
+      isBridge
+        ? '   新开网页用 browser_tabs action=new + url，新标签会自动进 Arena 标签组（已有组就加入该组）；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。'
+        : '   再 browser_click / browser_type / browser_select_option / browser_press_key 操作；',
+      isBridge
+        ? '   在已有标签打开网址用 browser_navigate（带 tabId 就在该标签打开，不带就新开并自动分组）；读正文 browser_read，点击 browser_click（CSS 选择器或 text=文案），输入 browser_type，滚动 browser_scroll，截图 browser_take_screenshot。不要乱关我原有的标签。'
+        : '   需要等待用 browser_wait_for；不要盲猜坐标。',
+      '',
+      '调用规则：',
+      '- 若你的平台支持配置 MCP 服务器 URL：直接添加以上两个 Streamable HTTP MCP，并设置 Authorization 请求头。',
+      '- 若手动用 curl/代码调用：先 POST initialize，再 tools/list、tools/call；每个请求都带上面的 Authorization 头。',
+      isBridge
+        ? '- 浏览器优先级：网页操作优先走自建浏览器插件（Arena MCP Bridge，操作我真实浏览器并自动分组）；桌面/系统/文件用 Windows-MCP。'
+        : '- 桌面/系统/文件用 Windows-MCP，网页操作用浏览器 MCP。',
+      '- 工具以我的电脑本机用户权限运行，只做当前任务需要的操作；完成后汇报结果，未执行或失败的步骤明确说明。',
+      '- 这条公网隧道仅在当前工作台运行期间有效（Tailscale/直达服务器固定地址关开不变，Cloudflare 临时地址每次变）；授权过期后请求会返回 401，在本机授权页重选时长保存即可续期（不用重发包）；吊销后需重新发送冷启动包。',
+    ].join('\n');
+  }
+  getColdstartTemplate() {
+    try { const s = fs.readFileSync(this.coldstartTemplateFile, 'utf8'); if (s.trim()) return { template: s, custom: true }; } catch {}
+    return { template: this.defaultColdstartTemplate(), custom: false };
+  }
+  saveColdstartTemplate(s) {
+    const text = String(s || '').trim();
+    if (!text) throw new Error('模板不能为空');
+    fs.writeFileSync(this.coldstartTemplateFile, text + '\n');
+    return this.getColdstartTemplate();
+  }
+  resetColdstartTemplate() { try { fs.unlinkSync(this.coldstartTemplateFile); } catch {} return this.getColdstartTemplate(); }
+  buildColdstart() {
+    if (this._switchState) throw new Error('公网切换中（' + this._switchState.from + ' → ' + this._switchState.to + '），切换完成后再生成冷启动包');
+    const base = String(this._committedUrl() || '').replace(/\/+$/, '');
+    if (!base) throw new Error('隧道地址尚未就绪或与当前方式不一致，请先启动 MCP 服务');
+    if (this.settings.tunnelMode === 'cf' && !(this.cloudflared && this.cloudflared.exitCode === null)) throw new Error('Cloudflare 隧道未运行，冷启动包未生成');
+    if (this.settings.tunnelMode === 'tailscale' && !this.tsInfo.running) throw new Error('Tailscale Funnel 未确认运行，冷启动包未生成');
+    if (this.settings.tunnelMode === 'server' && !this.relayConnected) throw new Error('直达服务器中转未连接，冷启动包未生成');
+    const issued = this.issueToken();
+    const authLine = '授权有效期：' + DURATION_LABEL[issued.duration]
+      + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
+      + '；目录：' + (issued.dirMode === 'folder' ? '仅限 ' + issued.dir : '整机')
+      + (issued.approveDangerous ? '；高危工具（PowerShell/Registry/删除等）需本机弹窗批准' : '')
+      + '。目录外的文件调用会被网关拒绝并说明原因，不要反复重试被拒的工具。';
+    const windowsTools = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
+    const browserTools = BROWSER_TOOLS.map(x => x.name).join(', ');
+    return this.getColdstartTemplate().template
+      .split('{{TOKEN}}').join(issued.token)
+      .split('{{BASE}}').join(base)
+      .split('{{AUTH_LINE}}').join(authLine)
+      .split('{{WINDOWS_TOOLS}}').join(windowsTools)
+      .split('{{BROWSER_TOOLS}}').join(browserTools);
+  }
+
+}
+module.exports = { McpManager, DEFAULT_SETTINGS, BROWSER_TOOLS, DURATION_LABEL };

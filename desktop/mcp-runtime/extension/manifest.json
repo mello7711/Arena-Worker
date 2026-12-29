@@ -1,0 +1,57 @@
+{
+  "manifest_version": 3,
+  "name": "Arena Bridge",
+  "version": "1.0.0",
+  "description": "将本机的 Arena MCP 连接到此浏览器，支持操作后台标签页、管理标签页分组和执行网页操作。扩展仅与本机服务通信。",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "debugger",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Arena Bridge",
+    "default_icon": {
+      "16": "icons/arena16.png",
+      "32": "icons/arena32.png",
+      "48": "icons/arena48.png",
+      "128": "icons/arena128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/arena16.png",
+    "32": "icons/arena32.png",
+    "48": "icons/arena48.png",
+    "128": "icons/arena128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "isolate.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "cursor.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
+  "incognito": "spanning"
+}

@@ -1,0 +1,912 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+:root{color-scheme:dark;--side:#2c2b28;--text:#f4f0eb;--text2:#c7c2bc;--muted:#8a857d;--line:#413d39;--ok:#8fd19e;--bad:#e78a8a;--hover:rgba(128,128,128,.16)}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
+#root{position:fixed;right:0;bottom:0;display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding:10px;width:max-content}
+button{outline:none;-webkit-tap-highlight-color:transparent;font:inherit;cursor:pointer}
+input,select{outline:none;font:inherit}
+/* ---- 消息卡片 ---- */
+#card{max-width:260px;min-width:160px;display:none;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;
+  background:var(--side);color:var(--text);border:1px solid var(--line);font-size:13px;line-height:1.4;opacity:0;transform:translateY(6px);transition:opacity .15s,transform .15s}
+#card.show{display:flex;opacity:1;transform:translateY(0)}
+#icon{flex:0 0 auto;width:16px;height:16px}
+.spin{border-radius:50%;border:2px solid rgba(128,128,128,.35);border-top-color:var(--text);animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#icon.ok{color:var(--ok)}#icon.fail{color:var(--bad)}
+#icon svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#text{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis}
+/* ---- 面板 ---- */
+.pane{width:272px;background:var(--side);color:var(--text);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.pane[hidden]{display:none}
+.phead{display:flex;align-items:center;gap:10px;padding:14px 14px 12px}
+.pavatar{flex:0 0 auto;width:32px;height:32px;border-radius:9px;background:var(--hover);display:flex;align-items:center;justify-content:center;color:var(--text)}
+.pavatar svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pane .pavatar{color:var(--text2)}
+.picker-avatar{width:32px;height:32px;border-radius:9px;color:var(--text2)}
+.pane.running .pavatar svg{animation:bob 1.4s ease-in-out infinite}
+.pane.running .pavatar{color:var(--ok)}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+.pmain{flex:1 1 auto;min-width:0}
+.ptitle{font-size:15px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.psub{font-size:12.5px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pbody{padding:0 14px 14px;display:flex;flex-direction:column;gap:10px}
+#pspin{flex:0 0 auto;width:14px;height:14px;display:none}
+#pspin::after{content:"";display:block;width:14px;height:14px;border-radius:50%;border:2px solid rgba(128,128,128,.3);border-top-color:var(--text);animation:sp .7s linear infinite}
+.pane.running #pspin{display:block}
+#pphase{font-size:12px;color:var(--text2);line-height:1.4;min-height:17px;word-break:break-word}
+#pbar{height:4px;border-radius:3px;background:var(--line);margin:8px 0 9px;overflow:hidden}
+#pbar i{display:block;height:100%;width:0;border-radius:3px;background:var(--text2);transition:width .25s}
+#pbar.indet i{width:35%;animation:indet 1.3s ease-in-out infinite}
+@keyframes indet{0%{margin-left:-35%}100%{margin-left:100%}}
+#plog{display:flex;flex-direction:column;gap:3px;max-height:118px;overflow-y:auto;font-size:12px;line-height:1.45;scrollbar-width:thin}
+#plog>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#plog .ok{color:var(--ok)}#plog .bad{color:var(--bad)}#plog .dim{color:var(--muted)}
+.pactions{display:flex;gap:8px;margin-top:8px}
+.pbtn{flex:1;height:29px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--text);font-size:12px;padding:0 10px;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.pbtn:hover{background:var(--hover)}
+.pbtn:disabled{opacity:.5;cursor:default}
+.pbtn.primary{background:var(--text);color:var(--side);border-color:var(--text);font-weight:600}
+.pbtn.primary:hover{opacity:.86;background:var(--text)}
+.pbtn[hidden]{display:none}
+/* ---- 菜单表单 ---- */
+.prow{display:flex;align-items:flex-end;gap:8px;margin-top:7px}
+.field{display:flex;flex-direction:column;gap:3px;flex:1 1 0;min-width:0;font-size:11px;color:var(--muted)}
+.field>span{line-height:1.2}
+.field input,.field select{height:28px;width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--side);color:var(--text);padding:0 7px;font-size:12px}
+.field input:disabled{opacity:.55;color:var(--muted)}
+select option{background:var(--side);color:var(--text)}
+select option:checked{background:color-mix(in srgb,var(--text) 18%,var(--side));color:var(--text)}
+/* ---- 自绘下拉（替代原生 select 弹出层，跟随主题变量） ---- */
+.cdd{position:relative;width:100%}
+.cdd.open{z-index:70}
+.cdd-native{display:none!important}
+.cdd-btn{height:28px;width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--side);color:var(--text);padding:0 8px 0 9px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left}
+.cdd-btn:hover{background:var(--hover)}
+.cdd-btn:focus-visible{outline:1px solid var(--muted);outline-offset:-1px}
+.cdd-btn .cdd-lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cdd-btn::after{content:"";flex:0 0 auto;width:6px;height:6px;border:solid var(--muted);border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
+.cdd.open .cdd-btn::after{transform:translateY(2px) rotate(225deg)}
+.cdd-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:71;display:none;max-height:190px;overflow-y:auto;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--side);box-shadow:0 10px 26px var(--panel-shadow,rgba(0,0,0,.35));scrollbar-width:thin}
+.cdd.open .cdd-list{display:block}
+.cdd.up .cdd-list{top:auto;bottom:calc(100% + 4px)}
+.cdd-opt{padding:6px 8px;border-radius:6px;font-size:12px;line-height:1.35;color:var(--text);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cdd-opt:hover{background:var(--hover)}
+.cdd-opt.sel{background:color-mix(in srgb,var(--text) 13%,var(--side));font-weight:600}
+.judgecard .cdd-btn{height:26px;font-size:11px;padding:0 6px 0 7px}
+.judgecard .cdd-opt{font-size:11px;padding:5px 7px}
+.toggle{flex:0 0 auto;height:28px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--text2);font-size:12px;white-space:nowrap}
+.toggle:hover{background:var(--hover)}
+.toggle.on{background:var(--text);color:var(--side);border-color:var(--text);font-weight:600}
+.hint{font-size:11px;color:var(--muted);line-height:1.4;margin-top:4px}
+#fCountHint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plabel{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);margin-top:8px}
+.plabel span:last-child{flex:0 0 auto;opacity:.8}
+#fBankNote{display:none}
+.bankbar{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:var(--hover);margin-bottom:8px}
+.bankinfo{flex:1 1 auto;min-width:0}
+.banktitle{font-size:12px;color:var(--text);font-weight:600;line-height:1.3}
+.banksub{font-size:11px;color:var(--muted);line-height:1.35;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bankbtn{flex:0 0 auto;height:26px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--side);color:var(--text);font-size:11.5px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.bankbtn:hover{background:var(--hover)}
+.bankbtn:disabled{opacity:.6;cursor:default}
+.bankbtn svg{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.bankbtn.busy svg{animation:rot .9s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.model-picker{margin-top:3px;border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.model-picker summary{min-height:29px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;padding:0 9px;cursor:pointer;font-size:12px;line-height:1.35;border-radius:7px}
+.model-picker summary::-webkit-details-marker{display:none}
+.model-picker summary:hover{background:var(--hover)}
+.model-picker summary:focus-visible{outline:1px solid var(--muted);outline-offset:-1px}
+.model-picker summary::after{content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg);margin-right:2px}
+.model-picker[open] summary::after{transform:translateY(2px) rotate(225deg)}
+.model-search{display:flex;gap:6px;padding:0 6px 5px}
+.model-search input{min-width:0;flex:1;height:27px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--side);color:var(--text);font-size:12px}
+.model-options{max-height:124px;overflow:auto;overscroll-behavior:contain;padding:0 4px 4px}
+.model-option{display:flex;align-items:center;gap:7px;padding:5px 4px;font-size:12px;cursor:pointer;overflow-wrap:anywhere}
+.model-option:hover{background:var(--hover)}
+.model-empty{padding:6px;color:var(--muted);font-size:11px}
+.perr{display:none;font-size:12px;line-height:1.4;margin-top:6px;color:var(--bad);word-break:break-word}
+.perr.show{display:block}
+.check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);cursor:pointer;white-space:nowrap;height:28px}
+.check input{margin:0}
+.backbtn{flex:0 0 auto;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--text2);font-size:11px}
+.backbtn:hover{background:var(--hover)}
+.helpbtn{flex:0 0 auto;width:24px;height:24px;padding:0;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--text2);font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.helpbtn:hover{background:var(--hover);color:var(--text)}
+.tiptabs{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--hover);margin-bottom:9px}
+.tiptab{flex:1;height:26px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:600}
+.tiptab:hover{color:var(--text)}
+.tiptab.on{background:var(--side);color:var(--text)}
+.tipview{max-height:356px;overflow-y:auto;padding-right:2px;scrollbar-width:thin}
+.tipcontent[data-pane="pel"]{--acc:#e39a3b;--acc-soft:color-mix(in srgb,var(--acc) 14%,var(--side))}
+.tipcontent[data-pane="fp"]{--acc:#5a9cf0;--acc-soft:color-mix(in srgb,var(--acc) 14%,var(--side))}
+.tipcard{border:1px solid var(--line);border-radius:11px;background:var(--side);padding:9px 9px 8px;margin-bottom:7px}
+.tipcard.tiphero{background:var(--acc-soft);border-color:color-mix(in srgb,var(--acc) 38%,var(--line))}
+.tiphero .tipbig{font-size:14px;font-weight:700;color:var(--text);line-height:1.3}
+.tiphero .tipdesc{font-size:11px;color:var(--text2);margin-top:3px;line-height:1.45}
+.tippill{display:inline-block;margin-bottom:5px;padding:1px 7px;border-radius:999px;background:var(--side);border:1px solid color-mix(in srgb,var(--acc) 40%,var(--line));color:var(--text2);font-size:10px;font-weight:600;line-height:1.5}
+.tiptitle{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:var(--text);margin-bottom:5px}
+.tiptitle::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--acc);flex:0 0 auto}
+.tiptext{font-size:11px;line-height:1.55;color:var(--text2);margin:0}
+.tiptext b{color:var(--text);font-weight:600}
+.tipsteps{display:flex;flex-direction:column;gap:5px}
+.tipstep{display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.45;color:var(--text2)}
+.tipstep .num{flex:0 0 auto;width:17px;height:17px;border-radius:50%;background:var(--acc-soft);border:1px solid color-mix(in srgb,var(--acc) 35%,var(--line));color:var(--text);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.tipmodes{display:flex;flex-direction:column;gap:5px}
+.tipmode{display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:8px;background:var(--hover);border:1px solid var(--line);font-size:11px;line-height:1.4}
+.tipmode .dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.tipmode .mname{color:var(--text);font-weight:600;flex:0 0 auto}
+.tipmode .mdesc{color:var(--text2);min-width:0}
+.tipgrid{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px}
+.tipstat{border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:var(--hover);min-width:0}
+.tipstat .k{font-size:9.5px;color:var(--muted);line-height:1.25}
+.tipstat .v{font-size:11px;color:var(--text);font-weight:600;margin-top:2px;line-height:1.35}
+.tipstat.wide{grid-column:1 / -1}
+.tipnote{margin-top:6px;padding:6px 7px;border-radius:8px;background:var(--hover);border-left:2px solid var(--acc);font-size:10.5px;line-height:1.5;color:var(--muted)}
+.tipcode{font-family:ui-monospace,Consolas,monospace;font-size:10px;background:var(--hover);border:1px solid var(--line);border-radius:5px;padding:1px 4px;color:var(--text2);word-break:break-all}
+.judgecard{display:none;margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--hover)}
+.judgecard.show{display:block}
+.jhead{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text2);font-weight:600;margin-bottom:2px}
+.jhead .jnote{font-weight:400;color:var(--muted)}
+.judgecard .prow{margin-top:6px}
+.judgecard .field input,.judgecard .field select{height:26px;font-size:11px;padding:0 6px}
+.jrow{display:flex;align-items:center;gap:8px;margin-top:7px}
+.jstatus{flex:1 1 auto;min-width:0;font-size:11px;color:var(--muted);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jbtn{flex:0 0 auto;height:25px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--text);font-size:11.5px}
+.jbtn:hover{background:var(--side)}
+.jbtn:disabled{opacity:.55}
+.modecard{width:100%;display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:transparent;color:var(--text);text-align:left}
+.modecard+.modecard{margin-top:0}
+.modecard:hover{background:var(--hover)}
+.modeico{flex:0 0 auto;width:32px;height:32px;border-radius:9px;background:var(--hover);display:flex;align-items:center;justify-content:center;color:var(--text2)}
+.picker-avatar svg,.modeico svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.modemain{flex:1 1 auto;min-width:0}
+.modetitle{display:block;font-size:13px;font-weight:600;line-height:1.3}
+.modesub{display:block;font-size:11px;color:var(--muted);margin-top:2px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.modearrow{flex:0 0 auto;color:var(--muted);font-size:16px;line-height:1}
+#pelSpin{flex:0 0 auto;width:14px;height:14px;display:none}
+#pelSpin::after{content:"";display:block;width:14px;height:14px;border-radius:50%;border:2px solid rgba(128,128,128,.3);border-top-color:var(--text);animation:sp .7s linear infinite}
+.pane.running #pelSpin{display:block}
+#pelPhase{font-size:12px;color:var(--text2);line-height:1.4;min-height:17px;word-break:break-word}
+#pelBar{height:4px;border-radius:3px;background:var(--line);margin:8px 0 9px;overflow:hidden}
+#pelBar i{display:block;height:100%;width:0;border-radius:3px;background:var(--text2);transition:width .25s}
+#pelBar.indet i{width:35%;animation:indet 1.3s ease-in-out infinite}
+#pelLog{display:flex;flex-direction:column;gap:3px;max-height:118px;overflow-y:auto;font-size:12px;line-height:1.45;scrollbar-width:thin}
+#pelLog>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pelLog .ok{color:var(--ok)}#pelLog .bad{color:var(--bad)}#pelLog .dim{color:var(--muted)}
+/* ---- 右下角机器人按钮 ---- */
+#fab{appearance:none;position:relative;padding:0;box-shadow:none;width:46px;height:46px;border-radius:13px;border:1px solid var(--line);background:color-mix(in srgb,var(--side) 90%,var(--text));color:var(--ok);
+  display:flex;align-items:center;justify-content:center}
+#fab:hover{color:color-mix(in srgb,var(--ok) 80%,var(--text))}
+#fab svg{width:24px;height:24px;display:block;pointer-events:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#fab.open{border-color:var(--muted)}
+#fab:focus-visible{border-color:var(--ok)}
+#fab.running::after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 1.5px var(--side);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+#picker .phead{padding:10px 14px 4px 14px;gap:8px;justify-content:flex-end;text-align:right}
+#picker .ptitle{font-size:13px;font-weight:600;color:var(--text2);letter-spacing:.02em}
+#picker .psub{font-size:11px;margin-top:1px}
+#picker .helpbtn{width:20px;height:20px;font-size:11px}
+#picker .pbody{padding:12px;gap:8px}
+#picker .modecard{padding:13px 14px;gap:12px}
+#picker .modeico{width:34px;height:34px;border-radius:10px}
+#picker .modeico svg{width:21px;height:21px}
+#picker .modetitle{font-size:14px;font-weight:700}
+#picker .modesub{font-size:11.5px;margin-top:3px}
+#picker .modearrow{font-size:18px}
+@media (prefers-reduced-motion:no-preference){
+  #panel.entering>.pane>.phead,#panel.entering>.pane>.pbody{animation:panel-in .16s ease-out}
+  @keyframes panel-in{from{transform:translateY(4px)}to{transform:none}}
+}
+.pane{box-shadow:0 2px 7px var(--panel-shadow,rgba(0,0,0,.42))}
+:root[data-theme="light"]{--panel-shadow:rgba(48,39,32,.22)}
+#menu,#pelMenu{width:316px}
+#menu .phead,#pelMenu .phead{padding:10px 12px 8px;gap:8px}
+#menu .pbody,#pelMenu .pbody{padding:0 12px 10px;gap:3px}
+#menu .bankbar{margin-bottom:0;padding:5px 8px}
+#menu .prow,#pelMenu .prow{margin-top:4px}
+#menu .hint,#pelMenu .hint{margin-top:2px}
+#menu .plabel,#menu .pactions{margin-top:4px}
+
+</style></head><body>
+<div id="root">
+  <div id="card"><div id="icon"></div><div id="text"></div></div>
+
+  <div id="panel" hidden>
+    <!-- 抽取方式选择 -->
+    <div id="picker" class="pane" hidden>
+      <div class="pbody">
+        <button class="modecard" id="pickPel" type="button">
+          <span class="modeico"><svg viewBox="0 0 24 24"><path d="M3.5 13.5c2.2-1 4.3-1.4 6.5-1.4 1.2-3 3.2-4.6 5.8-4.6 2.4 0 4 1.6 4 3.8 0 1.2-.5 2.2-1.4 3l2.1 1.4-3.2-.4c-1.4 2.2-3.8 3.3-7 3.3-2.4 0-4.3-.6-5.8-1.8Z"/><path d="M9.5 12.4 7 13"/><circle cx="15.8" cy="9.9" r=".6"/></svg></span>
+          <span class="modemain"><span class="modetitle">鹈鹕抽取</span><span class="modesub">人工判断 · 广泛直接</span></span>
+          <span class="modearrow">›</span>
+        </button>
+        <button class="modecard" id="pickFp" type="button">
+          <span class="modeico"><svg viewBox="0 0 24 24"><path d="M4.5 11.5a7.5 7.5 0 1 1 15 0c0 3.2-.5 5.8-1.6 8M7.8 11.5a4.2 4.2 0 0 1 8.4 0c0 3.7-.8 7-2.4 9.5M12 11.5c0 3.2-.7 6.1-2 8.5M7.6 15.1c-.3 1.2-.7 2.2-1.2 3.2"/></svg></span>
+          <span class="modemain"><span class="modetitle">指纹抽取</span><span class="modesub">指纹库匹配 · 目前正确率较低</span></span>
+          <span class="modearrow">›</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 抽取进度面板 -->
+    <div id="progress" class="pane" hidden>
+      <div class="phead">
+        <span class="pavatar"><svg viewBox="0 0 24 24"><path d="M4.5 11.5a7.5 7.5 0 1 1 15 0c0 3.2-.5 5.8-1.6 8M7.8 11.5a4.2 4.2 0 0 1 8.4 0c0 3.7-.8 7-2.4 9.5M12 11.5c0 3.2-.7 6.1-2 8.5M7.6 15.1c-.3 1.2-.7 2.2-1.2 3.2"/></svg></span>
+        <div class="pmain"><div class="ptitle" id="ptitle">正在抽模型</div><div class="psub" id="pcount"></div></div>
+        <span id="pspin"></span>
+      </div>
+      <div class="pbody">
+        <div id="pphase"></div>
+        <div id="pbar"><i></i></div>
+        <div id="plog"></div>
+        <div class="perr" id="perr"></div>
+        <div class="pactions">
+          <button class="pbtn primary" id="pstop" type="button">停止抽取</button>
+          <button class="pbtn primary" id="pagain" type="button" hidden>再抽一次</button>
+          <button class="pbtn" id="pclose" type="button">收起</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 指纹抽取配置菜单 -->
+    <div id="menu" class="pane" hidden>
+      <div class="phead">
+        <span class="pavatar"><svg viewBox="0 0 24 24"><path d="M4.5 11.5a7.5 7.5 0 1 1 15 0c0 3.2-.5 5.8-1.6 8M7.8 11.5a4.2 4.2 0 0 1 8.4 0c0 3.7-.8 7-2.4 9.5M12 11.5c0 3.2-.7 6.1-2 8.5M7.6 15.1c-.3 1.2-.7 2.2-1.2 3.2"/></svg></span>
+        <div class="pmain"><div class="ptitle">模型指纹抽取</div><div class="psub">连抽新会话，识别背后模型</div></div>
+        <button class="helpbtn" type="button" id="tipsBtnFp" title="原理与评分说明" aria-label="原理与评分说明">?</button>
+        <button class="backbtn" id="fpBack" type="button">返回</button>
+      </div>
+      <div class="pbody">
+        <div class="bankbar">
+          <div class="bankinfo">
+            <div class="banktitle">模型参考库</div>
+            <div class="banksub" id="fBankInfo">读取中…</div>
+          </div>
+          <button class="bankbtn" id="fBankUpdate" type="button" title="从上游下载并热加载最新模型库">
+            <svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16 3.5v3.2h-3.2"/></svg><span>更新</span>
+          </button>
+        </div>
+        <div class="prow">
+          <label class="field"><span>次数</span><input id="fCount" type="number" min="1" max="500" step="1" value="1"></label>
+          <button type="button" class="toggle" id="fUntil">∞ 抽到为止</button>
+        </div>
+        <div class="hint" id="fCountHint">次数 = 最多抽几张，命中目标会提前停</div>
+        <div class="prow">
+          <label class="field"><span>指纹轮数</span><select id="fRounds">
+            <option value="2">2 轮 · 求速度</option>
+            <option value="3" selected>3 轮 · 求准确度</option>
+          </select></label>
+          <label class="field"><span>命中条件</span><select id="fMode">
+            <option value="any">任意目标</option>
+            <option value="all">全部目标</option>
+          </select></label>
+        </div>
+        <div class="hint">3 轮出正式判定；2 轮更快，仅给最近候选</div>
+        <div class="prow">
+          <label class="field"><span>间隔（秒）</span><input id="fInterval" type="number" min="0" max="60" step="0.5" value="3"></label>
+          <label class="check"><input type="checkbox" id="fRename" checked> 识别后改官网会话名</label>
+        </div>
+        <div class="plabel"><span id="fTargetLabel">目标模型（可多选，留空按次数）</span><span id="fBankNote"></span></div>
+        <details id="fPicker" class="model-picker">
+          <summary id="fSelection">选择模型</summary>
+          <div class="model-search">
+            <input id="fSearch" type="search" aria-label="搜索目标模型" placeholder="搜索模型名">
+            <button id="fClear" type="button" class="backbtn">清空</button>
+          </div>
+          <div id="fTargets" class="model-options" role="group" aria-labelledby="fTargetLabel"></div>
+        </details>
+        <div class="perr" id="ferr"></div>
+        <div class="pactions">
+          <button class="pbtn primary" id="fStart" type="button">开始抽取</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 鹈鹕抽取配置菜单 -->
+    <div id="pelMenu" class="pane" hidden>
+      <div class="phead">
+        <span class="pavatar"><svg viewBox="0 0 24 24"><path d="M3.5 13.5c2.2-1 4.3-1.4 6.5-1.4 1.2-3 3.2-4.6 5.8-4.6 2.4 0 4 1.6 4 3.8 0 1.2-.5 2.2-1.4 3l2.1 1.4-3.2-.4c-1.4 2.2-3.8 3.3-7 3.3-2.4 0-4.3-.6-5.8-1.8Z"/><path d="M9.5 12.4 7 13"/><circle cx="15.8" cy="9.9" r=".6"/></svg></span>
+        <div class="pmain"><div class="ptitle">鹈鹕抽取</div><div class="psub">人工判断 · 广泛直接</div></div>
+        <button class="helpbtn" type="button" id="tipsBtnPel" title="原理与评分说明" aria-label="原理与评分说明">?</button>
+        <button class="backbtn" id="pelBack" type="button">返回</button>
+      </div>
+      <div class="pbody">
+        <div class="prow">
+          <label class="field"><span>次数</span><input id="pelTimes" type="number" min="1" max="10000" step="1" value="5"></label>
+          <button type="button" class="toggle" id="pelInfinite">∞ 无限次</button>
+        </div>
+        <div class="hint" id="pelTimesHint">次数 = 最多抽几次</div>
+        <div class="prow">
+          <label class="field"><span>间隔（秒）</span><input id="pelInterval" type="number" min="0" max="3600" step="10" value="30"></label>
+          <label class="field"><span>评分方式</span><select id="pelScoreMode">
+            <option value="none">不评分（人工判断）</option>
+            <option value="still">静帧评分</option>
+            <option value="motion">静动评分</option>
+          </select></label>
+        </div>
+        <div class="judgecard" id="judgeCard">
+          <div class="jhead"><span>评委 AI</span><span class="jnote">给鹈鹕图打分</span></div>
+          <div class="prow">
+            <label class="field"><span>Base URL</span><input id="judgeUrl" type="text" placeholder="http://127.0.0.1:8787/v1"></label>
+            <label class="field" style="flex:0 0 96px"><span>协议</span><select id="judgeProto"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
+          </div>
+          <div class="prow">
+            <label class="field"><span>模型</span><input id="judgeModel" type="text" placeholder="gemini-3.8-flash-high"></label>
+            <label class="field"><span>API Key</span><input id="judgeKey" type="password" placeholder="本地可留空"></label>
+          </div>
+          <div class="jrow"><span class="jstatus" id="judgeStatus">未读取</span><button class="jbtn" id="judgeSave" type="button">保存评委</button></div>
+        </div>
+        <div class="hint">新建对话 → 发鹈鹕提示词 → 等图 → 存图 → 可选评分改名 → 间隔</div>
+        <div class="perr" id="pelErr"></div>
+        <div class="pactions">
+          <button class="pbtn primary" id="pelStart" type="button">开始抽取</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 鹈鹕抽取进度面板 -->
+    <div id="pelProgress" class="pane" hidden>
+      <div class="phead">
+        <span class="pavatar"><svg viewBox="0 0 24 24"><path d="M3.5 13.5c2.2-1 4.3-1.4 6.5-1.4 1.2-3 3.2-4.6 5.8-4.6 2.4 0 4 1.6 4 3.8 0 1.2-.5 2.2-1.4 3l2.1 1.4-3.2-.4c-1.4 2.2-3.8 3.3-7 3.3-2.4 0-4.3-.6-5.8-1.8Z"/><path d="M9.5 12.4 7 13"/><circle cx="15.8" cy="9.9" r=".6"/></svg></span>
+        <div class="pmain"><div class="ptitle" id="pelTitle">正在抽鹈鹕</div><div class="psub" id="pelCount"></div></div>
+        <span id="pelSpin"></span>
+      </div>
+      <div class="pbody">
+        <div id="pelPhase"></div>
+        <div id="pelBar"><i></i></div>
+        <div id="pelLog"></div>
+        <div class="perr" id="pelProgErr"></div>
+        <div class="pactions">
+          <button class="pbtn primary" id="pelStop" type="button">停止抽取</button>
+          <button class="pbtn primary" id="pelAgain" type="button" hidden>再抽一次</button>
+          <button class="pbtn" id="pelClose" type="button">收起</button>
+        </div>
+      </div>
+    </div>
+    <!-- 原理与评分说明 -->
+    <div id="tips" class="pane" hidden>
+      <div class="phead">
+        <span class="pavatar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.8 9.4a2.3 2.3 0 1 1 3.6 1.9c-.9.6-1.4 1.1-1.4 2.2"/><circle cx="12" cy="16.7" r=".6" fill="currentColor" stroke="none"/></svg></span>
+        <div class="pmain"><div class="ptitle">原理与评分说明</div><div class="psub">选一个标签查看</div></div>
+        <button class="backbtn" id="tipsBack" type="button">返回</button>
+      </div>
+      <div class="pbody" style="padding-top:0">
+        <div class="tiptabs" role="tablist">
+          <button class="tiptab on" type="button" data-tiptab="pel">鹈鹕测试</button>
+          <button class="tiptab" type="button" data-tiptab="fp">指纹抽取</button>
+        </div>
+        <div class="tipview" id="tipsView">
+          <div class="tipcontent" data-pane="pel">
+            <div class="tipcard tiphero">
+              <span class="tippill">人工判断 · 广泛直接</span>
+              <div class="tipbig">鹈鹕测试</div>
+              <div class="tipdesc">让随机模型画一只骑自行车的鹈鹕，测试画功和动画能力。</div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">怎么抽</div>
+              <div class="tipsteps">
+                <div class="tipstep"><span class="num">1</span><span>新建一个 Arena 对话</span></div>
+                <div class="tipstep"><span class="num">2</span><span>发送固定题目：SVG 画骑自行车的鹈鹕 2D 动画</span></div>
+                <div class="tipstep"><span class="num">3</span><span>预览出现后截取首帧；静动评分再连截 6 帧拼成拼图</span></div>
+                <div class="tipstep"><span class="num">4</span><span>保存到日期目录，可选 AI 评分并自动改名</span></div>
+              </div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">评分三档</div>
+              <div class="tipmodes">
+                <div class="tipmode"><span class="dot"></span><span class="mname">不评分</span><span class="mdesc">只收图，由你人工看图判断</span></div>
+                <div class="tipmode"><span class="dot"></span><span class="mname">静帧评分</span><span class="mdesc">只发首帧，动画分封 0，满分 80</span></div>
+                <div class="tipmode"><span class="dot"></span><span class="mname">静动评分</span><span class="mdesc">首帧 + 6 帧拼图一起发，满分 100</span></div>
+              </div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">评委怎么打分</div>
+              <p class="tiptext">评委是你配置的多模态 AI。先检查 <b>24 项</b>（鹈鹕特征、自行车结构、骑行姿态、完整入画、瑕疵、是否真的在动），再给 <b>7 个维度</b> 0–5 分；检查项不满足会触发封顶，最后按权重算总分。</p>
+              <div class="tipgrid">
+                <div class="tipstat"><div class="k">静帧满分 / 档次</div><div class="v">80 · &lt;45 差 / 45–48 中<br>49–52 良 / ≥53 优</div></div>
+                <div class="tipstat"><div class="k">静动满分 / 档次</div><div class="v">100 · &lt;60 差 / 60–65 中<br>66–72 良 / &gt;72 优</div></div>
+              </div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">命名与存档</div>
+              <p class="tiptext"><b>会话标题：</b><span class="tipcode">[鹈鹕测试] 档次等模型-分数[静]</span><br><b>未评分/失败：</b><span class="tipcode">[鹈鹕测试] 待评模型-待评分</span><br><b>文件位置：</b>鹈鹕测试\日期\标题-时间\ 里的 首帧.png、帧拼图.png、会话链接.txt</p>
+              <div class="tipnote">模型由 Arena 随机分配；分数是 AI 主观评审，不代表官方认证。纯空白截图会自动丢弃重试；左侧三点菜单可“重新评分”。</div>
+            </div>
+          </div>
+          <div class="tipcontent" data-pane="fp" hidden>
+            <div class="tipcard tiphero">
+              <span class="tippill">指纹库匹配 · 目前正确率较低</span>
+              <div class="tipbig">指纹抽取</div>
+              <div class="tipdesc">用数字回答的分布特征，猜背后是哪个模型。</div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">怎么抽</div>
+              <div class="tipsteps">
+                <div class="tipstep"><span class="num">1</span><span>新建一个 Arena 对话</span></div>
+                <div class="tipstep"><span class="num">2</span><span>发 1–3 轮数字指纹题：凭直觉写 292–332 个 1–355 的整数，禁用工具</span></div>
+                <div class="tipstep"><span class="num">3</span><span>读每轮数字分布，和参考库 89 个模型的指纹比对</span></div>
+                <div class="tipstep"><span class="num">4</span><span>得出模型与置信度，会话改名 <span class="tipcode">[指纹推测] 模型名</span></span></div>
+              </div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">轮数与判定</div>
+              <div class="tipgrid">
+                <div class="tipstat"><div class="k">3 轮</div><div class="v">特征最足，出正式判定（求准确度）</div></div>
+                <div class="tipstat"><div class="k">2 轮</div><div class="v">更快，但只给最接近候选（求速度）</div></div>
+              </div>
+              <div class="tipnote">这里是统计推测，不是官方认证；正确率有限，结合置信度看结果。</div>
+            </div>
+            <div class="tipcard">
+              <div class="tiptitle">模型选择机制</div>
+              <div class="tipmodes">
+                <div class="tipmode"><span class="dot"></span><span class="mname">目标模型</span><span class="mdesc">可多选，命中即提前停（任意/全部条件）</span></div>
+                <div class="tipmode"><span class="dot"></span><span class="mname">抽到为止 ∞</span><span class="mdesc">不限次数，直到命中目标才停（需选目标）</span></div>
+                <div class="tipmode"><span class="dot"></span><span class="mname">参考库</span><span class="mdesc">内置 89 个模型，可在菜单里从上游更新</span></div>
+              </div>
+              <div class="tipnote">左侧三点菜单支持“识别当前对话”；识别后可自动改官网会话名。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <button id="fab" type="button" aria-label="模型抽取">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19 8.2 8.8C9 6.8 10.3 5.5 12 5.5s3 1.3 3.8 3.3L20 19M6.2 15.4q5.8-2.2 11.6 0"/></svg>
+  </button>
+</div>
+<script>
+const $=s=>document.getElementById(s);
+const root=$('root'),card=$('card'),icon=$('icon'),text=$('text'),panelEl=$('panel'),pickerEl=$('picker'),menuEl=$('menu'),progressEl=$('progress'),pelMenuEl=$('pelMenu'),pelProgressEl=$('pelProgress'),tipsEl=$('tips'),fab=$('fab');
+window.toastBridge.onTheme(p=>{
+  if(!p)return;const r=document.documentElement.style;
+  document.documentElement.dataset.theme=p.mode==='light'?'light':'dark';
+  r.setProperty('--side',p.side||'#2c2b28');r.setProperty('--text',p.text||'#f4f0eb');
+  r.setProperty('--text2',p.text2||'#c7c2bc');r.setProperty('--muted',p.muted||'#8a857d');
+  r.setProperty('--line',p.line||'#413d39');
+  r.setProperty('--ok',p.mode==='light'?'#2f8a52':'#8fd19e');
+  r.setProperty('--bad',p.mode==='light'?'#c0443b':'#e78a8a');
+  document.documentElement.style.colorScheme=p.mode==='light'?'light':'dark';
+});
+const surface=new URLSearchParams(location.search).get('surface');
+if(surface==='button'){
+  root.replaceChildren(fab);
+  fab.addEventListener('click',event=>{
+    if(event.detail<=1)toastBridge.toggle();
+  });
+  toastBridge.onFab(({open,running})=>{
+    fab.classList.toggle('running',running);
+    fab.setAttribute('aria-expanded',String(open));
+  });
+}else{
+if(surface==='panel'){
+  fab.remove();
+  toastBridge.onToggle(()=>fab.click());
+}
+let cardShown=false,hideToastTimer=null,layoutPending=false;
+let mascot=null,panel='closed',tipsReturn='picker';
+let pel=null,pelTimer=null,pelFinishTimer=null,judgeLoaded=false;
+let bank=null,bankLoading=false,bankError='';
+let busy=false;
+const form={count:1,rounds:3,interval:3000,until:false,mode:'any',rename:true,targets:[]};
+const pelForm={times:5,intervalSec:30,infinite:false,scoreMode:'none'};
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function pct(c){return c==null?'':(Math.round(c*1000)/10)+'%';}
+function errMsg(e){return String(e&&e.message||e||'未知错误').replace(/^Error invoking remote method '[^']+': (Error: )?/,'');}
+/* ---- 自绘下拉：隐藏原生 select 保留 value/change 语义，弹出层用主题变量着色 ---- */
+function syncCdd(sel){
+  const wrap=sel.closest('.cdd');if(!wrap)return;
+  const opt=sel.options[sel.selectedIndex];
+  const lab=wrap.querySelector('.cdd-lab');if(lab)lab.textContent=opt?opt.textContent:'';
+  wrap.querySelectorAll('.cdd-opt').forEach(o=>o.classList.toggle('sel',o.dataset.val===sel.value));
+}
+function closeCdds(except){
+  document.querySelectorAll('.cdd.open').forEach(w=>{if(w!==except){w.classList.remove('open','up');const b=w.querySelector('.cdd-btn');if(b)b.setAttribute('aria-expanded','false');}});
+}
+function initCdds(){
+  document.querySelectorAll('select').forEach(sel=>{
+    if(sel.closest('.cdd'))return;
+    const wrap=document.createElement('div');wrap.className='cdd';
+    sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(sel);
+    sel.classList.add('cdd-native');sel.setAttribute('aria-hidden','true');sel.tabIndex=-1;
+    const btn=document.createElement('button');btn.type='button';btn.className='cdd-btn';
+    btn.setAttribute('aria-haspopup','listbox');btn.setAttribute('aria-expanded','false');
+    btn.innerHTML='<span class="cdd-lab"></span>';
+    const list=document.createElement('div');list.className='cdd-list';list.setAttribute('role','listbox');
+    [...sel.options].forEach(o=>{
+      const item=document.createElement('div');item.className='cdd-opt';item.dataset.val=o.value;
+      item.textContent=o.textContent;item.setAttribute('role','option');
+      item.addEventListener('click',ev=>{
+        ev.preventDefault();ev.stopPropagation();
+        sel.value=o.value;syncCdd(sel);closeCdds();
+        sel.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+      list.appendChild(item);
+    });
+    wrap.appendChild(btn);wrap.appendChild(list);
+    btn.addEventListener('click',ev=>{
+      ev.preventDefault();ev.stopPropagation();
+      const willOpen=!wrap.classList.contains('open');
+      closeCdds(wrap);wrap.classList.toggle('open',willOpen);
+      if(willOpen){
+        wrap.classList.remove('up');
+        const pane=wrap.closest('.pane');
+        const br=btn.getBoundingClientRect(),pr=pane?pane.getBoundingClientRect():{top:0,bottom:innerHeight};
+        const lh=list.offsetHeight;
+        const below=pr.bottom-br.bottom,above=br.top-pr.top;
+        if(below<lh+8&&above>below)wrap.classList.add('up');
+      }else wrap.classList.remove('up');
+      btn.setAttribute('aria-expanded',String(willOpen));
+      if(willOpen&&typeof sync==='function')sync();
+    });
+    // 程序里直接 sel.value=... 时同步自绘按钮文字
+    const desc=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
+    if(desc&&desc.get&&desc.set){
+      Object.defineProperty(sel,'value',{
+        configurable:true,
+        get(){return desc.get.call(this);},
+        set(v){desc.set.call(this,v);syncCdd(this);}
+      });
+    }
+    syncCdd(sel);
+  });
+  document.addEventListener('click',ev=>{if(!ev.target.closest('.cdd'))closeCdds();});
+  document.addEventListener('keydown',ev=>{if(ev.key==='Escape')closeCdds();});
+}
+initCdds();
+function sync(){
+  if(layoutPending)return;
+  layoutPending=true;
+  queueMicrotask(()=>{
+    layoutPending=false;
+    const open=panel!=='closed';
+    toastBridge.act('layout',{
+      visible:open||cardShown,open,running:fab.classList.contains('running'),
+      w:root.offsetWidth,h:root.offsetHeight
+    }).catch(()=>{});
+  });
+}
+
+/* ---- 顶部消息卡片（保留给通用提示） ---- */
+function showToast(state){
+  if(hideToastTimer){clearTimeout(hideToastTimer);hideToastTimer=null;}
+  text.textContent=state.text||'';
+  icon.className='';icon.innerHTML='';
+  if(state.kind==='busy'){icon.innerHTML='<div class="spin" style="width:16px;height:16px"></div>';}
+  else if(state.kind==='ok'){icon.className='ok';icon.innerHTML='<svg viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9"/></svg>';}
+  else{icon.className='fail';icon.innerHTML='<svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>';}
+  cardShown=true;card.classList.add('show');sync();
+  if(state.kind!=='busy'){hideToastTimer=setTimeout(()=>{hideToastTimer=null;cardShown=false;card.classList.remove('show');sync();},state.holdMs||4000);}
+}
+function hideToast(){if(hideToastTimer){clearTimeout(hideToastTimer);hideToastTimer=null;}cardShown=false;card.classList.remove('show');sync();}
+window.toastBridge.onState(s=>{if(!s||s.kind==='hide')hideToast();else showToast(s);});
+
+/* ---- 配置菜单 ---- */
+function setErr(id,msg){const el=$(id);el.textContent=msg||'';el.classList.toggle('show',!!msg);}
+function renderBank(){
+  renderTargetOptions();
+  const note=$('fBankNote'),info=$('fBankInfo');
+  if(bankError){note.textContent='参考库读取失败';info.textContent='读取失败：'+bankError;setErr('ferr',bankError);return;}
+  if(!bank){note.textContent=bankLoading?'加载中…':'参考库未就绪';info.textContent=bankLoading?'读取中…':'参考库未就绪';return;}
+  const ids=Array.isArray(bank.modelIds)?bank.modelIds:[],names=bank.modelNames||{};
+  note.textContent=ids.length?('已载入 '+ids.length+' 个模型'):'参考库为空';
+  const when=String(bank.builtAt||(bank.upstream&&bank.upstream.builtAt)||'').replace('T',' ').slice(0,16);
+  const warn=(bank.upstream&&bank.upstream.ready===false)?' · 内置兜底':'';
+  info.textContent=(ids.length?('已载入 '+ids.length+' 个模型'):'参考库为空')+(when?' · '+when:'')+warn;
+}
+function updateTargetSummary(){
+  const count=form.targets.length;
+  $('fSelection').textContent=count?'已选 '+count+' 个模型':'选择模型';
+  $('fClear').disabled=!count;
+}
+function renderTargetOptions(){
+  const query=$('fSearch').value.trim().toLowerCase();
+  const ids=Array.isArray(bank?.modelIds)?bank.modelIds:[];
+  const names=bank?.modelNames||{};
+  const matches=ids.filter(id=>[id,names[id]||''].some(value=>value.toLowerCase().includes(query)));
+  $('fTargets').innerHTML=matches.map(id=>'<label class="model-option"><input type="checkbox" value="'+esc(id)+'"'+(form.targets.includes(id)?' checked':'')+'><span>'+esc(names[id]||id)+'</span></label>').join('')
+    || '<div class="model-empty">'+(ids.length?'没有匹配的模型':'暂无可选模型')+'</div>';
+  $('fTargets').scrollTop=0;
+  updateTargetSummary();
+  sync();
+}
+async function ensureBank(){
+  if(bank&&!bankError)return;
+  if(bankLoading)return;
+  bankLoading=true;bankError='';renderBank();
+  try{bank=await toastBridge.act('fingerprint-status');}
+  catch(e){bankError=errMsg(e);}
+  bankLoading=false;renderBank();
+}
+function renderMenuState(){
+  const c=$('fCount');
+  if(form.until){c.disabled=true;c.value='';c.placeholder='∞';}
+  else{c.disabled=false;c.placeholder='';if(document.activeElement!==c)c.value=String(form.count);}
+  const ub=$('fUntil');ub.classList.toggle('on',form.until);
+  $('fCountHint').textContent=form.until?'∞ 抽到为止：不限次数，命中即停（需选目标）':'次数 = 最多抽几张，命中目标会提前停';
+  $('fTargetLabel').textContent=form.until?'目标模型（抽到为止时必选）':'目标模型（可多选，留空按次数）';
+  $('fRounds').value=String(form.rounds===2?2:3);
+  $('fMode').value=form.mode==='all'?'all':'any';
+  $('fInterval').value=String(form.interval/1000);
+  $('fRename').checked=!!form.rename;
+}
+
+/* ---- 进度面板 ---- */
+function renderProgress(){
+  if(!mascot){progressEl.classList.remove('running');return;}
+  const s=mascot,running=!!s.running,until=!!s.untilTarget,done=Number(s.done||0),total=until?null:Number(s.total||0),ok=Number(s.ok||0),failed=Number(s.failed||0);
+  progressEl.classList.toggle('running',running);
+  $('ptitle').textContent=running?(s.stopRequested?'正在停止…':'正在抽模型'):(done?'抽取结束':'未开始');
+  $('pcount').textContent=running?((total!=null&&total>0)?done+'/'+total:done+'/∞'):(done?('成功 '+ok+' · 失败 '+failed):'');
+  let phaseText='';
+  if(running)phaseText=(s.current&&s.current.phase)||'处理中';
+  else if(done){
+    const targets=Array.isArray(s.targetModels)?s.targetModels:[];
+    const hits=Array.isArray(s.matchedTargets)?s.matchedTargets:[];
+    const models=[...new Set((s.rounds||[]).filter(r=>r.ok&&r.model&&r.model!=='未识别').map(r=>r.model))];
+    if(targets.length)phaseText='共 '+done+' 张 · '+(s.targetHit?'目标已达成':'目标未达成')+(hits.length?'：'+hits.join('、'):'');
+    else phaseText='共 '+done+' 张 · '+(models.length?'识别到 '+models.join('、'):(failed?'未能识别模型':'未设目标模型'));
+  }
+  $('pphase').textContent=phaseText;
+  const bar=$('pbar');
+  if(running&&(until||!total)){bar.classList.add('indet');bar.firstElementChild.style.width='';}
+  else{bar.classList.remove('indet');const w=total>0?Math.min(100,Math.round(done/total*100)):(done?100:0);bar.firstElementChild.style.width=w+'%';}
+  const list=Array.isArray(s.rounds)?s.rounds.slice(-8).reverse():[];
+  const lines=list.map(r=>{
+    if(r.ok)return '<div class="ok">#'+r.index+' ✓ '+esc(r.model||'已入库')+(r.confidence!=null?' · '+pct(r.confidence):'')+'</div>';
+    if(r.error)return '<div class="bad">#'+r.index+' ✗ '+esc(r.error)+'</div>';
+    const ph=(s.current&&s.current.index===r.index&&s.current.phase)||'等待处理';
+    return '<div class="dim">#'+r.index+' … '+esc(ph)+'</div>';
+  });
+  if(!running&&s.lastError)lines.unshift('<div class="bad">中止原因：'+esc(s.lastError)+'</div>');
+  else if(!running&&s.matchedTargets&&s.matchedTargets.length)lines.unshift('<div class="ok">命中：'+esc(s.matchedTargets.join('、'))+'</div>');
+  $('plog').innerHTML=lines.join('');
+  $('pstop').hidden=!running;
+  $('pstop').disabled=!!s.stopRequested;
+  $('pstop').textContent=s.stopRequested?'停止中…':'停止抽取';
+  $('pagain').hidden=running;
+  setErr('perr','');
+}
+
+/* ---- 鹈鹕菜单 / 进度 ---- */
+async function loadJudgeCfg(force=false){
+  if(judgeLoaded&&!force)return;
+  judgeLoaded=true;
+  try{
+    const c=await toastBridge.act('score-config-get');
+    if(!c)return;
+    $('judgeUrl').value=c.baseUrl||'';
+    $('judgeModel').value=c.model||'';
+    $('judgeProto').value=c.protocol==='anthropic'?'anthropic':'openai';
+    $('judgeKey').value=c.apiKey||'';
+    $('judgeStatus').textContent=c.hasApiKey?'已配置密钥':'未配置密钥（本地 8787 可无）';
+  }catch(e){judgeLoaded=false;$('judgeStatus').textContent='读取配置失败：'+errMsg(e);}
+}
+function renderPelMenuState(){
+  const t=$('pelTimes');
+  if(pelForm.infinite){t.disabled=true;t.value='';t.placeholder='∞';}
+  else{t.disabled=false;t.placeholder='';if(document.activeElement!==t)t.value=String(pelForm.times);}
+  $('pelInfinite').classList.toggle('on',pelForm.infinite);
+  $('pelTimesHint').textContent=pelForm.infinite?'∞ 无限次：一直跑到手动停止':'次数 = 最多抽几次';
+  $('pelInterval').value=String(pelForm.intervalSec);
+  $('pelScoreMode').value=pelForm.scoreMode;
+  const scoring=pelForm.scoreMode!=='none';
+  $('judgeCard').classList.toggle('show',scoring);
+  if(scoring)loadJudgeCfg();
+}
+function renderPelProgress(){
+  if(!pel){pelProgressEl.classList.remove('running');return;}
+  const running=!!pel.running,results=Array.isArray(pel.results)?pel.results:[],done=results.length,total=pel.infinite?null:Number(pel.total||0);
+  const okN=results.filter(r=>r.ok).length,failed=Math.max(0,results.length-okN);
+  pelProgressEl.classList.toggle('running',running);
+  $('pelTitle').textContent=running?(pel.stop?'正在停止…':'正在抽鹈鹕'):((results.length||done)?'抽取结束':'未开始');
+  $('pelCount').textContent=running?((total!=null&&total>0)?done+'/'+total:done+'/∞'):((done||results.length)?('成功 '+okN+' · 失败 '+failed):'');
+  const cur=pel.current||{};
+  const ph=cur.phase==='send'?'新建对话并发送鹈鹕提示词':cur.phase==='wait-image'?'等待鹈鹕图片产出（最多 600 秒）':cur.phase==='wait'?'间隔等待下一张':(cur.phase||'处理中');
+  let phaseText='';
+  if(running)phaseText=(cur.index?('第 '+cur.index+' 次 · '):'')+ph;
+  else if(results.length||done)phaseText='共 '+results.length+' 次 · 成功 '+okN+' · 失败 '+failed;
+  $('pelPhase').textContent=phaseText;
+  const bar=$('pelBar');
+  if(running&&(pel.infinite||!total)){bar.classList.add('indet');bar.firstElementChild.style.width='';}
+  else{bar.classList.remove('indet');const w=total>0?Math.min(100,Math.round(done/total*100)):(done?100:0);bar.firstElementChild.style.width=w+'%';}
+  const lines=results.slice(-8).reverse().map(r=>{
+    if(r.ok)return '<div class="ok">#'+r.index+' ✓ '+esc(r.title||('R1-'+r.index))+(r.durationSec!=null?' · '+r.durationSec+'s':'')+(r.renamed?' · 已改名':'')+'</div>';
+    return '<div class="bad">#'+r.index+' ✗ '+esc(r.reason||'失败')+'</div>';
+  });
+  if(!running&&pel.lastError)lines.unshift('<div class="bad">中止原因：'+esc(pel.lastError)+'</div>');
+  $('pelLog').innerHTML=lines.join('');
+  $('pelStop').hidden=!running;$('pelStop').disabled=!!pel.stop;$('pelStop').textContent=pel.stop?'停止中…':'停止抽取';
+  $('pelAgain').hidden=running;
+  setErr('pelProgErr','');
+}
+function applyPel(s){
+  const prevRunning=!!(pel&&pel.running);
+  pel=s||null;
+  const running=!!(pel&&pel.running);
+  if(running){
+    if(!pelTimer)pelTimer=setInterval(refreshPel,1500);
+    if(pelFinishTimer){clearTimeout(pelFinishTimer);pelFinishTimer=null;}
+    if(!prevRunning&&panel==='pelMenu')panel='pelProgress';
+  }else{
+    if(pelTimer){clearInterval(pelTimer);pelTimer=null;}
+    if(prevRunning){
+      if(pelFinishTimer)clearTimeout(pelFinishTimer);
+      pelFinishTimer=setTimeout(()=>{pelFinishTimer=null;if(panel==='pelProgress'){panel='closed';renderAll();}},7000);
+    }
+  }
+  renderAll();
+}
+async function refreshPel(){
+  try{applyPel(await toastBridge.act('pelican-status'));}catch(e){/* keep current */}
+}
+
+/* ---- 总渲染 ---- */
+function renderAll(){
+  if(panelEl.hidden && panel!=='closed'){
+    panelEl.classList.add('entering');
+  }else if(panelEl.dataset.current!==panel){
+    panelEl.classList.remove('entering');
+  }
+  panelEl.dataset.current=panel;
+  panelEl.hidden=panel==='closed';
+  pickerEl.hidden=panel!=='picker';
+  menuEl.hidden=panel!=='menu';
+  progressEl.hidden=panel!=='progress';
+  pelMenuEl.hidden=panel!=='pelMenu';
+  pelProgressEl.hidden=panel!=='pelProgress';
+  tipsEl.hidden=panel!=='tips';
+  fab.classList.toggle('running',!!(mascot&&mascot.running)||!!(pel&&pel.running));
+  fab.classList.toggle('open',panel!=='closed');
+  if(panel==='menu')renderMenuState();
+  if(panel==='progress')renderProgress();
+  if(panel==='pelMenu')renderPelMenuState();
+  if(panel==='pelProgress')renderPelProgress();
+  sync();
+}
+window.toastBridge.onMascot(s=>{
+  const next=s||null;
+  const wasRunning=!!(mascot&&mascot.running);
+  mascot=next;
+  if(next&&next.running&&!wasRunning)panel='progress';
+  else if(!next&&panel==='progress')panel='closed';
+  renderAll();
+});
+
+/* ---- 交互 ---- */
+fab.addEventListener('click',event=>{
+  if(event.detail>1)return;
+  if(panel!=='closed'){panel='closed';renderAll();return;}
+  if(mascot&&mascot.running){panel='progress';renderAll();return;}
+  if(pel&&pel.running){panel='pelProgress';renderAll();return;}
+  panel='picker';renderAll();
+});
+$('pickFp').addEventListener('click',()=>{panel='menu';renderAll();ensureBank();});
+$('pickPel').addEventListener('click',()=>{panel='pelMenu';renderAll();refreshPel();});
+$('fpBack').addEventListener('click',()=>{panel='picker';renderAll();});
+$('pelBack').addEventListener('click',()=>{panel='picker';renderAll();});
+$('fUntil').addEventListener('click',()=>{form.until=!form.until;setErr('ferr','');renderMenuState();sync();});
+$('fCount').addEventListener('input',e=>{const v=Number(e.target.value);if(Number.isFinite(v))form.count=Math.max(1,Math.min(500,Math.round(v)));});
+$('fCount').addEventListener('change',e=>{const v=Math.round(Number(e.target.value));form.count=Number.isFinite(v)&&v>=1?Math.min(500,v):1;e.target.value=String(form.count);});
+$('fRounds').addEventListener('change',e=>{form.rounds=Number(e.target.value)===2?2:3;});
+$('fMode').addEventListener('change',e=>{form.mode=e.target.value==='all'?'all':'any';});
+$('fInterval').addEventListener('input',e=>{const v=e.target.valueAsNumber*1000;if(Number.isFinite(v))form.interval=Math.max(0,Math.min(60000,Math.round(v)));});
+$('fInterval').addEventListener('change',e=>{const v=Math.round(e.target.valueAsNumber*1000);form.interval=Number.isFinite(v)&&v>=0?Math.min(60000,v):3000;e.target.value=String(form.interval/1000);});
+$('fRename').addEventListener('change',e=>{form.rename=!!e.target.checked;});
+$('fSearch').addEventListener('input',renderTargetOptions);
+$('fPicker').addEventListener('toggle',()=>{
+  if($('fPicker').open)$('fSearch').focus();
+  sync();
+});
+$('fClear').addEventListener('click',()=>{
+  form.targets=[];
+  $('fSearch').focus();
+  setErr('ferr','');
+  renderTargetOptions();
+});
+$('fTargets').addEventListener('change',event=>{
+  const checkbox=event.target;
+  form.targets=checkbox.checked?[...new Set([...form.targets,checkbox.value])]:form.targets.filter(id=>id!==checkbox.value);
+  updateTargetSummary();
+  setErr('ferr','');
+  sync();
+});
+$('fBankUpdate').addEventListener('click',async()=>{
+  const btn=$('fBankUpdate');if(btn.disabled)return;
+  btn.disabled=true;btn.classList.add('busy');btn.querySelector('span').textContent='更新中';
+  $('fBankInfo').textContent='正在从上游拉取最新模型库（约 17MB）…';
+  setErr('ferr','');
+  try{
+    const r=await toastBridge.act('update-bank');
+    if(r&&r.ready){
+      bank=r;bankError='';renderBank();
+      const n=Array.isArray(r.modelIds)?r.modelIds.length:0;
+      $('fBankInfo').textContent='已更新 · '+n+' 个模型'+(r.builtAt?(' · '+String(r.builtAt).replace('T',' ').slice(0,16)):'');
+      $('fBankUpdate').querySelector('span').textContent='已更新';
+      setTimeout(()=>{try{$('fBankUpdate').querySelector('span').textContent='更新';}catch{}},1800);
+    }else{
+      const msg=(r&&r.error&&r.error.message)||'上游参考库未就绪';
+      bankError='';$('fBankInfo').textContent='更新失败，仍使用旧库';setErr('ferr','更新失败：'+msg);
+    }
+  }catch(e){
+    $('fBankInfo').textContent='更新失败，仍使用旧库';setErr('ferr','更新失败：'+errMsg(e));
+  }finally{btn.disabled=false;btn.classList.remove('busy');if(btn.querySelector('span').textContent==='更新中')btn.querySelector('span').textContent='更新';sync();}
+});
+$('fStart').addEventListener('click',async()=>{
+  if(busy)return;
+  if(form.until&&!form.targets.length){setErr('ferr','抽到为止（∞）需要先在目标模型里至少选一个');return;}
+  if(!form.until&&!(form.count>=1)){setErr('ferr','次数至少为 1');return;}
+  setErr('ferr','');busy=true;const btn=$('fStart');btn.disabled=true;btn.textContent='启动中…';
+  try{
+    const payload={count:Number(form.count||1),untilTarget:!!form.until,fingerprintRounds:Number(form.rounds)===2?2:3,targetModel:'',targetModels:form.targets.slice(),targetMode:form.mode,renameMatched:!!form.rename,intervalMs:Number(form.interval||0)};
+    await toastBridge.act('harvest-start',payload);
+    mascot={running:true,stopRequested:false,untilTarget:payload.untilTarget,total:payload.untilTarget?null:payload.count,done:0,ok:0,failed:0,current:{phase:'创建会话'},rounds:[]};
+    panel='progress';renderAll();
+    try{const s=await toastBridge.act('harvest-status');if(s){mascot=s;renderAll();}}catch{}
+  }catch(e){setErr('ferr','启动失败：'+errMsg(e));}
+  finally{busy=false;btn.disabled=false;btn.textContent='开始抽取';}
+});
+$('pstop').addEventListener('click',async()=>{
+  $('pstop').disabled=true;$('pstop').textContent='停止中…';
+  try{await toastBridge.act('harvest-stop');if(mascot)mascot={...mascot,stopRequested:true};renderProgress();}
+  catch(e){setErr('perr','停止失败：'+errMsg(e));}
+});
+$('pclose').addEventListener('click',()=>{panel='closed';renderAll();});
+$('pagain').addEventListener('click',()=>{panel='menu';renderAll();ensureBank();});
+/* ---- 鹈鹕交互 ---- */
+$('pelInfinite').addEventListener('click',()=>{pelForm.infinite=!pelForm.infinite;setErr('pelErr','');renderPelMenuState();sync();});
+$('pelTimes').addEventListener('input',e=>{const v=Number(e.target.value);if(Number.isFinite(v))pelForm.times=Math.max(1,Math.min(10000,Math.round(v)));});
+$('pelTimes').addEventListener('change',e=>{const v=Math.round(Number(e.target.value));pelForm.times=Number.isFinite(v)&&v>=1?Math.min(10000,v):5;e.target.value=String(pelForm.times);});
+$('pelInterval').addEventListener('input',e=>{const v=Number(e.target.value);if(Number.isFinite(v))pelForm.intervalSec=Math.max(0,Math.min(3600,Math.round(v)));});
+$('pelInterval').addEventListener('change',e=>{const v=Math.round(Number(e.target.value));pelForm.intervalSec=Number.isFinite(v)&&v>=0?Math.min(3600,v):30;e.target.value=String(pelForm.intervalSec);});
+$('pelScoreMode').addEventListener('change',e=>{pelForm.scoreMode=['none','still','motion'].includes(e.target.value)?e.target.value:'none';renderPelMenuState();sync();});
+$('judgeSave').addEventListener('click',async()=>{
+  const btn=$('judgeSave');if(btn.disabled)return;
+  btn.disabled=true;btn.textContent='保存中…';
+  try{
+    const cfg={baseUrl:$('judgeUrl').value.trim(),model:$('judgeModel').value.trim(),protocol:$('judgeProto').value==='anthropic'?'anthropic':'openai',apiKey:$('judgeKey').value.trim()};
+    await toastBridge.act('score-config-save',cfg);
+    await loadJudgeCfg(true);
+    $('judgeStatus').textContent='已保存';
+  }catch(e){$('judgeStatus').textContent='保存失败：'+errMsg(e);}
+  finally{btn.disabled=false;btn.textContent='保存评委';}
+});
+$('pelStart').addEventListener('click',async()=>{
+  if(busy)return;
+  if(!pelForm.infinite&&!(pelForm.times>=1)){setErr('pelErr','次数至少为 1');return;}
+  setErr('pelErr','');busy=true;const btn=$('pelStart');btn.disabled=true;btn.textContent='启动中…';
+  try{
+    const payload={times:Number(pelForm.times||5),infinite:!!pelForm.infinite,intervalSec:Number(pelForm.intervalSec||30),scoreMode:pelForm.scoreMode,score:pelForm.scoreMode!=='none'};
+    await toastBridge.act('pelican-start',payload);
+    pel={running:true,stop:false,done:0,total:payload.infinite?0:payload.times,infinite:payload.infinite,results:[],current:{phase:'send',index:1},scoreMode:payload.scoreMode,intervalSec:payload.intervalSec};
+    panel='pelProgress';renderAll();
+    refreshPel();
+  }catch(e){setErr('pelErr','启动失败：'+errMsg(e));}
+  finally{busy=false;btn.disabled=false;btn.textContent='开始抽取';}
+});
+$('pelStop').addEventListener('click',async()=>{
+  $('pelStop').disabled=true;$('pelStop').textContent='停止中…';
+  try{await toastBridge.act('pelican-stop');if(pel)pel={...pel,stop:true};renderPelProgress();}
+  catch(e){setErr('pelProgErr','停止失败：'+errMsg(e));}
+});
+$('pelClose').addEventListener('click',()=>{panel='closed';renderAll();});
+$('pelAgain').addEventListener('click',()=>{panel='pelMenu';renderAll();});
+/* ---- 原理说明 Tips ---- */
+function openTips(){if(panel==='tips')return;tipsReturn=panel==='closed'?'picker':panel;panel='tips';renderAll();}
+$('tipsBtnFp').addEventListener('click',openTips);
+$('tipsBtnPel').addEventListener('click',openTips);
+document.querySelectorAll('.tiptab').forEach(tab=>tab.addEventListener('click',()=>{
+  const key=tab.dataset.tiptab;
+  document.querySelectorAll('.tiptab').forEach(t=>t.classList.toggle('on',t===tab));
+  document.querySelectorAll('.tipcontent').forEach(p=>{p.hidden=p.dataset.pane!==key;});
+  $('tipsView').scrollTop=0;
+  sync();
+}));
+$('tipsBack').addEventListener('click',()=>{panel=tipsReturn||'picker';renderAll();});
+/* 启动：显示机器人按钮 */
+renderAll();
+refreshPel();
+}
+</script>
+</body></html>
