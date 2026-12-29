@@ -27,7 +27,7 @@ function Log($m) { $log.Add($m); Write-Output $m }
 
 # ---------- whitelist ----------
 $DesktopFiles = @(
-  'ai-cursor.py','app.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
+  'guide.html','ai-cursor.py','app.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
   'control-box.html','control-glow.html','controls-preload.cjs','controls.html',
   'divider-preload.cjs','divider.html','ext-mcp-bridge.cjs',
   'mail.mjs','main.cjs','mcp-manager.cjs','package.json',
@@ -36,7 +36,7 @@ $DesktopFiles = @(
   'sidebar.html','toast-preload.cjs','toast.html','windowdots-preload.cjs',
   'windowdots.html','workspace-preload.cjs','workspace.html','workspace.js'
 )
-$TreeDirs = @('src','assets','鹈鹕测试\参考','prompts','desktop\modules','desktop\mcp-runtime\extension')
+$TreeDirs = @('使用说明','src','assets','鹈鹕测试\参考','prompts','desktop\modules','desktop\mcp-runtime\extension')
 $ProdModules = @('js-yaml','argparse','playwright','playwright-core','lmfpd-sdk')
 $RootFiles = @('package.json','LICENSE','.env.example')
 

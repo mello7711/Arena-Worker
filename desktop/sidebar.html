@@ -420,7 +420,7 @@ body.mcp-modal .mcp-card{background:var(--page);border:none;box-shadow:none;marg
   <button class="dot red" data-act="close" aria-label="关闭"><svg viewBox="0 0 8 8"><path d="M1.65 1.65 6.35 6.35M6.35 1.65 1.65 6.35"/></svg></button>
   <button class="dot green" data-act="maximize" aria-label="最大化"><svg viewBox="0 0 8 8"><path d="M1.4 3.2V1.4h1.8M4.8 6.6h1.8V4.8M1.5 1.5l1.9 1.9M4.6 4.6l1.9 1.9"/></svg></button>
 </div></div>
-  <div class="mcp-side-nav" id="mcpSideNav"><button data-sec="status"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-6 4 12 2-6h3"/></svg>运行状态</button><button data-sec="auth"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 3 5v5q0 5 7 8 7-3 7-8V5ZM7 10l2 2 4-4"/></svg>授权</button><button data-sec="browser"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3ZM3 7h14M6 5h.2"/></svg>浏览器</button><button data-sec="coldstart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h8l3 3v11H5ZM13 3v3h3"/></svg>冷启动包</button><button data-sec="audit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10a7 7 0 1 0 2-5L3 7M3 3v4h4M10 6v4l3 2"/></svg>调用记录</button></div>
+  <div class="mcp-side-nav" id="mcpSideNav"><button data-sec="guide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6q1 0 1 2 0-2 2-2h5v14h-5q-2 0-2 1 0-1-2-1H3ZM10 5v13"/></svg>使用指南</button><button data-sec="status"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-6 4 12 2-6h3"/></svg>运行状态</button><button data-sec="auth"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 3 5v5q0 5 7 8 7-3 7-8V5ZM7 10l2 2 4-4"/></svg>授权</button><button data-sec="browser"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3ZM3 7h14M6 5h.2"/></svg>浏览器</button><button data-sec="coldstart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h8l3 3v11H5ZM13 3v3h3"/></svg>冷启动包</button><button data-sec="audit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10a7 7 0 1 0 2-5L3 7M3 3v4h4M10 6v4l3 2"/></svg>调用记录</button></div>
   <div class="nav">
     <div class="row" data-act="new"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg><span>新聊天</span></div>
     <div class="row" data-act="search"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M16 16l-3.8-3.8"/></svg><span>搜索</span></div>
@@ -781,7 +781,7 @@ $('#archPill').addEventListener('click',()=>{
 });
 
 function stopMcpPoll(){if(mcpPollTimer){clearInterval(mcpPollTimer);mcpPollTimer=null;}}
-function startMcpPoll(){if(mcpPollTimer)return;mcpPollTimer=setInterval(async()=>{if(!mcpOpen){stopMcpPoll();return;}try{mcpStatus=await bridge.invoke('mcp-status');if(mcpSection!=='coldstart'&&!document.querySelector('.cdd.open')&&document.activeElement&&document.activeElement.id!=='mcpColdstartTemplate')renderMcpView();}catch{}},2000);}
+function startMcpPoll(){if(mcpPollTimer)return;mcpPollTimer=setInterval(async()=>{if(!mcpOpen){stopMcpPoll();return;}try{mcpStatus=await bridge.invoke('mcp-status');if(!['coldstart','guide'].includes(mcpSection)&&!document.querySelector('.cdd.open')&&document.activeElement&&document.activeElement.id!=='mcpColdstartTemplate')renderMcpView();}catch{}},2000);}
 async function loadMcp(){
   try{mcpStatus=await bridge.invoke('mcp-status');const s=await bridge.invoke('mcp-settings-get');mcpCfg=s.settings||mcpStatus.settings;mcpMsg='';try{mcpTemplate=(await bridge.invoke('mcp-coldstart-template-get')).template;}catch{}}
   catch(e){mcpMsg='读取失败：'+errMsg(e);}
@@ -816,6 +816,11 @@ function initCdd(){
 document.addEventListener('click',()=>document.querySelectorAll('.cdd.open').forEach(x=>x.classList.remove('open')));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.cdd.open').forEach(x=>x.classList.remove('open'));});
 function renderMcpView(){
+  if(mcpSection==='guide'){
+    list.innerHTML='<iframe title="Arena Worker 使用指南" src="guide.html" style="width:100%;height:calc(100vh - 160px);min-height:400px;border:0;border-radius:18px;background:transparent"></iframe>';
+    document.querySelectorAll('#mcpSideNav button').forEach(b=>b.classList.toggle('on',b.dataset.sec==='guide'));
+    return;
+  }
   const st=mcpStatus||{},cfg=mcpCfg||st.settings||{},auth=st.auth||{};
   const incognitoOpen=!!document.getElementById('mcpIncognitoGuide')?.open;
   const keep=mcpPreserveForm(); const tplEl=document.getElementById('mcpColdstartTemplate'); if(tplEl){if(tplEl.offsetHeight>0)mcpTplHeight=tplEl.offsetHeight; if(tplEl.value&&!tplEl.value.startsWith('加载中'))mcpTemplate=tplEl.value;}
@@ -871,7 +876,7 @@ function renderMcpView(){
     +'</div>'
     +'<div class="mcp-desc" style="margin-left:0;margin-top:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">同一个 token 复用，保存时长从现在计时（发包不重置），到期再选一次续期，吊销后旧包失效。</div>'
     +'<div class="mcp-field"><span>文件 / 目录授权</span></div>'
-    +[['folder','管理指定文件夹（推荐）','云端模型只能读写你选定的文件夹，文件夹外一律拒绝。','推荐'],['all','管理本机磁盘（整机授权）','可访问整台电脑的文件。范围最大，只在完全信任时使用。','整机']].map(o=>'<div class="mcp-radio-row" data-sync="mcpAuthDirMode" data-val="'+o[0]+'"><span class="mcp-radio-dot"></span><div class="mcp-radio-main"><div class="mcp-radio-title">'+o[1]+'<span class="mcp-badge '+(o[0]==='all'?'warn':'')+'">'+o[3]+'</span></div><div class="mcp-radio-desc">'+o[2]+'</div></div></div>').join('')
+    +[['folder','管理指定文件夹（推荐）','文件工具检查所选目录；命令和桌面操作仍须单独审查，不是系统沙盒。','推荐'],['all','管理本机磁盘（整机授权）','可访问整台电脑的文件。范围最大，只在完全信任时使用。','整机']].map(o=>'<div class="mcp-radio-row" data-sync="mcpAuthDirMode" data-val="'+o[0]+'"><span class="mcp-radio-dot"></span><div class="mcp-radio-main"><div class="mcp-radio-title">'+o[1]+'<span class="mcp-badge '+(o[0]==='all'?'warn':'')+'">'+o[3]+'</span></div><div class="mcp-radio-desc">'+o[2]+'</div></div></div>').join('')
     +'<label class="mcp-field mcp-hidden-select"><span>目录范围</span><select id="mcpAuthDirMode">'
     +'<option value="all"'+(cfg.authDirMode!=='folder'?' selected':'')+'>整机</option>'
     +'<option value="folder"'+(cfg.authDirMode==='folder'?' selected':'')+'>仅限指定文件夹</option></select></label>'
@@ -891,16 +896,16 @@ function renderMcpView(){
        return '<div class="mcp-browser-row">'+b[2]+'<div class="mcp-browser-main"><div class="mcp-browser-name">'+name+'</div>'
          +'<div class="mcp-browser-state"><span class="mcp-state-dot'+(installed?' on':'')+'"></span>'+label+'</div></div>'
          +'<button class="mcp-browser-btn" data-mcp="'+action+'" data-browser="'+b[0]+'" aria-label="打开扩展文件夹">'+(installed?'打开文件夹':'安装')+'</button></div>';}).join('')
-        +'<section class="mcp-install-guide"><h3>安装 Arena MCP Bridge（手动 5 步）</h3><ol class="mcp-install-steps">'
+        +'<section class="mcp-install-guide"><h3>安装 Arena Bridge（手动 5 步）</h3><ol class="mcp-install-steps">'
     +'<li><strong>打开扩展页</strong><p>在浏览器地址栏手动输入 <code>chrome://extensions</code> 回车；Edge 输入 <code>edge://extensions</code>。</p></li>'
     +'<li><strong>开开发者模式</strong><p>打开扩展页右上角的「开发者模式」（Edge 在左侧栏）。</p></li>'
-      +'<li><strong>点「安装」</strong><p>弹出本地 <code>extension</code> 文件夹。</p></li>'
+      +'<li><strong>打开扩展文件夹</strong><p>点击对应浏览器的「安装」或「打开扩展文件夹」，定位 <code>extension</code> 文件夹。</p></li>'
     +'<li><strong>加载扩展</strong><p>在扩展页点「加载已解压的扩展程序」，选择刚弹出的 <code>extension</code> 文件夹；也可以把该文件夹直接拖进扩展页。</p></li>'
-    +'<li><strong>启用并固定</strong><p>确认 Arena MCP Bridge 开关已打开，再点工具栏拼图图标把它固定到工具栏。</p></li>'
-    +'</ol><div class="mcp-install-note">无痕（可选）：在扩展页点 Arena MCP Bridge 的「详情」，打开「在无痕模式下启用」（Edge 为「允许在 InPrivate 中」）。</div></section>'
+    +'<li><strong>启用并固定</strong><p>确认 Arena Bridge 开关已打开，再点工具栏拼图图标把它固定到工具栏。</p></li>'
+    +'</ol><div class="mcp-install-note">无痕（可选）：在扩展页点 Arena Bridge 的「详情」，打开「在无痕模式下启用」（Edge 为「允许在 InPrivate 中」）。</div></section>'
     +'<details class="mcp-incognito-guide" id="mcpIncognitoGuide"'+(incognitoOpen?' open':'')+'><summary><span class="mcp-incognito-label">无痕窗口 <small>可选</small></span></summary>'
     +'<p>适合临时登录、测试网页或切换账号。无痕会话的网站数据和普通窗口分开，关闭所有无痕窗口后会清除这次会话的网站数据。</p>'
-    +'<p>要让 Arena 操作无痕页面，在扩展页点 Arena MCP Bridge「详情」，开启「在无痕模式下启用」（Edge 为「允许在 InPrivate 中」）。</p>'
+    +'<p>要让 Arena 操作无痕页面，在扩展页点 Arena Bridge「详情」，开启「在无痕模式下启用」（Edge 为「允许在 InPrivate 中」）。</p>'
     +'</details>'
     +(mcpMsg?'<div class="mcp-msg">'+escHtml(mcpMsg)+'</div>':'')
     +'</div>'
@@ -933,7 +938,7 @@ async function handleMcpAction(act,browserArg){
   try{
     if(act==='ts-guide'){mcpTsGuide=!mcpTsGuide;}
     else if(act==='ts-download'||act==='ts-admin'){const r=await bridge.invoke('mcp-open-url',{kind:act});mcpMsg=r.msg||'已打开';}
-    else if(act==='tunnel-cf'||act==='tunnel-tailscale'||act==='tunnel-server'){const mode=act==='tunnel-tailscale'?'tailscale':act==='tunnel-server'?'server':'cf';const label=m=>m==='tailscale'?'Tailscale':m==='server'?'直达服务器':'Cloudflare';mcpMsg='正在切换到 '+label(mode)+'…';renderMcpView();mcpStatus=await bridge.invoke('mcp-tunnel-mode',{mode});mcpCfg=mcpStatus.settings;const doneMode=(mcpStatus.tunnel||{}).mode;mcpMsg=doneMode!==mode?('切换未生效，仍是 '+label(doneMode)):('已切到 '+label(mode)+(mode==='cf'?'':'，冷启动包带固定地址'));startMcpPoll();}
+    else if(act==='tunnel-cf'||act==='tunnel-tailscale'||act==='tunnel-server'){const mode=act==='tunnel-tailscale'?'tailscale':act==='tunnel-server'?'server':'cf';const label=m=>m==='tailscale'?'Tailscale':m==='server'?'直达服务器':'Cloudflare';mcpMsg='正在切换到 '+label(mode)+'…';renderMcpView();mcpStatus=await bridge.invoke('mcp-tunnel-mode',{mode});mcpCfg=mcpStatus.settings;const doneMode=(mcpStatus.tunnel||{}).mode;mcpMsg=doneMode!==mode?('切换未生效，仍是 '+label(doneMode)):('已切到 '+label(mode)+'，冷启动包地址已同步为 '+((mcpStatus.tunnel||{}).publicUrl||'')+(mode==='cf'?'（CF 地址变了需重发冷启动包）':'（固定地址，旧包不用重发）'));startMcpPoll();}
     else if(act==='start'){mcpMsg='正在启动公网隧道（约 10-20 秒）…';renderMcpView();mcpStatus=await bridge.invoke('mcp-start');mcpMsg='已启动，可发送冷启动包';startMcpPoll();}
     else if(act==='stop'){mcpStatus=await bridge.invoke('mcp-stop');mcpMsg='公网已停止；token 保留'+(['tailscale','server'].includes((mcpStatus.tunnel||{}).mode)?'，固定地址不用重发包':'，重开后需重发冷启动包拿新地址');stopMcpPoll();}
     else if(act==='restart'){mcpMsg='正在重启…';renderMcpView();mcpStatus=await bridge.invoke('mcp-restart');mcpMsg='已重启';startMcpPoll();}
