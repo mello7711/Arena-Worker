@@ -348,6 +348,8 @@ Arena Worker 本身基于 **MIT 许可证**。第三方组件保留各自的许�
 | playwright / playwright-core | Apache-2.0 | 浏览器自动化 |
 | lmfpd-sdk | 见各自 LICENSE | 指纹模型更新库 |
 | cloudflared | Apache-2.0 | 隧道客户端 |
+| Tailscale | 客户端 BSD-3-Clause（协调服务为商业条款） | 公网隧道方式之一；客户端由用户自行安装，不随包附带 |
+| MuseLink | 独立第三方工具，见其官方条款 | 与本机并存的穿透/反代工具；Arena 网关会避开其占用端口（如 Funnel 443），互不干扰 |
 | uv | MIT OR Apache-2.0 | Python 包管理，用于下载 MCP 工具 |
 | CPython | PSF License | Python 运行时 |
 | Mihomo | GPL-3.0 | 代理核心 |

@@ -309,6 +309,8 @@ Arena Worker 自体は **MIT ライセンス** です。サードパーティ製
 | playwright / playwright-core | Apache-2.0 | ブラウザの自動化 |
 | lmfpd-sdk | 各自の LICENSE を参照 | フィンガープリントモデルの更新ライブラリ |
 | cloudflared | Apache-2.0 | トンネルのクライアント |
+| Tailscale | クライアント BSD-3-Clause（コーディネーションサービスは商用規約） | 公開トンネル方式の 1 つ。クライアントはユーザーが別途インストールし、同梱しません |
+| MuseLink | 独立したサードパーティツール（公式規約を参照） | 本機で並存するトンネル/リバースプロキシツール。Arena ゲートウェイはその占用ポート（Funnel 443 など）を避け、相互に干渉しません |
 | uv | MIT OR Apache-2.0 | Python パッケージ管理。MCP ツールのダウンロードに使用 |
 | CPython | PSF License | Python ランタイム |
 | Mihomo | GPL-3.0 | プロキシのコア |
