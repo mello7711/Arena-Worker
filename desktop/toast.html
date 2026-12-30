@@ -199,7 +199,13 @@ select option:checked{background:color-mix(in srgb,var(--text) 18%,var(--side));
   @keyframes panel-in{from{transform:translateY(4px)}to{transform:none}}
 }
 .pane{box-shadow:0 2px 7px var(--panel-shadow,rgba(0,0,0,.42))}
-:root[data-theme="light"]{--panel-shadow:rgba(48,39,32,.22)}
+:root[data-theme="light"]{--panel-shadow:rgba(26,35,29,.10)}
+:root[data-theme="light"] .pane{background:#fff;border-color:#e5e6e2;box-shadow:0 5px 18px rgba(26,35,29,.09),0 1px 3px rgba(26,35,29,.04)}
+:root[data-theme="light"] .modecard{background:#fff;border-color:#e9eae7}
+:root[data-theme="light"] .modecard:hover{background:#f5f6f3;border-color:#dce1d9}
+:root[data-theme="light"] .modeico{background:#f0f2ed;color:#697265}
+:root[data-theme="light"] #fab{background:#fff;border-color:#dce1d9}
+:root[data-theme="light"] .modecard:focus-visible{outline:2px solid #73a686;outline-offset:2px}
 #menu,#pelMenu{width:316px}
 #menu .phead,#pelMenu .phead{padding:10px 12px 8px;gap:8px}
 #menu .pbody,#pelMenu .pbody{padding:0 12px 10px;gap:3px}
@@ -461,6 +467,7 @@ const root=$('root'),card=$('card'),icon=$('icon'),text=$('text'),panelEl=$('pan
 window.toastBridge.onTheme(p=>{
   if(!p)return;const r=document.documentElement.style;
   document.documentElement.dataset.theme=p.mode==='light'?'light':'dark';
+  if(p.mode==='light')p={...p,side:'#ffffff',text:'#2e2b29',text2:'#666963',muted:'#777b75',line:'#e5e6e2'};
   r.setProperty('--side',p.side||'#2c2b28');r.setProperty('--text',p.text||'#f4f0eb');
   r.setProperty('--text2',p.text2||'#c7c2bc');r.setProperty('--muted',p.muted||'#8a857d');
   r.setProperty('--line',p.line||'#413d39');

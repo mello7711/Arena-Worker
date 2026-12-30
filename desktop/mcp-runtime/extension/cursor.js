@@ -4,17 +4,22 @@
   if (window.__arenaCursorReady) return;
   window.__arenaCursorReady = true;
 
-  // 与桌面 ai-cursor.py 同尺寸：桌面为 144 单位画布，Windows 缩放后即 144 逻辑像素，等于 CSS px，不再按 DPR 缩小
-  const DPR = window.devicePixelRatio || 1;
+  // 108 CSS px logical canvas; desktop renderer applies the system DPI to this size.
   const A = 108;   // 箭头画布（CSS px）
+  const MOVE_MS = 200;
   const R = 56;    // 点击波纹直径
-  const PURPLE = "#1c1c21";          // warm charcoal 63,63,69，同桌面光标
+  const PURPLE = "#1c1c21";          // shared dark charcoal
   const GREEN = "#22c55e";
   const BLUE = "#3b82f6";
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   let host = null, arrowEl = null, ringEl = null, svgLayer = null;
   let last = { x: innerWidth / 2, y: innerHeight / 2 };
+  let actionVersion = 0;
+  function after(ms, fn) {
+    const version = actionVersion;
+    setTimeout(() => { if (version === actionVersion) fn(); }, ms);
+  }
 
   function ensure() {
     if (host && document.documentElement.contains(host)) return;
@@ -32,7 +37,7 @@
     ringEl.id = "arena-cursor-ring";
     ringEl.style.cssText = "position:fixed;width:" + R + "px;height:" + R + "px;margin-left:" + (-R / 2) + "px;margin-top:" + (-R / 2) + "px;border-radius:50%;border:3px solid " + PURPLE + ";pointer-events:none;opacity:0;box-shadow:0 0 12px rgba(98,171,255,.55)";
 
-    // 箭头：几何与桌面一致（144 画布、TIP(58,49)），按 DPR 缩放显示
+    // 箭头：几何与桌面一致（144 画布、TIP(58,49)），按 108 CSS px 显示
     arrowEl = document.createElement("div");
     arrowEl.id = "arena-cursor-arrow";
     arrowEl.style.cssText = "position:fixed;left:0;top:0;width:" + A + "px;height:" + A + "px;margin-left:" + (-A * 58 / 144) + "px;margin-top:" + (-A * 49 / 144) + "px;pointer-events:none;transform:translate(" + last.x + "px," + last.y + "px);transition:transform 620ms cubic-bezier(.45,.05,.25,1);filter:drop-shadow(0 0 10px rgba(98,171,255,.45)) drop-shadow(0 2px 4px rgba(0,0,0,.35));opacity:1";
@@ -50,7 +55,7 @@
 
   function moveTo(x, y) {
     ensure();
-    arrowEl.style.transition = "transform 620ms cubic-bezier(.45,.05,.25,1)";
+    arrowEl.style.transition = `transform ${MOVE_MS}ms cubic-bezier(.22,.61,.36,1)`;
     arrowEl.style.transform = `translate(${x}px, ${y}px)`;
     arrowEl.style.opacity = "1";
     last = { x, y };
@@ -84,27 +89,29 @@
     ready() { return true; },
     // 滚动时的手指滑动：正数向下滚动，光标从下往上划；负数相反
     swipe(el, lb) {
+      actionVersion++;
       const dy = Number(lb) || 600;
       const x = innerWidth / 2;
       const y1 = dy > 0 ? innerHeight * 0.72 : innerHeight * 0.28;
       const y2 = dy > 0 ? innerHeight * 0.28 : innerHeight * 0.72;
       moveTo(x, y1);
-      setTimeout(() => moveTo(x, y2), 680);
+      after(MOVE_MS, () => moveTo(x, y2));
       return { x, y: y2 };
     },
-    point(el) { const c = center(el); moveTo(c.x, c.y); return c; },
+    point(el) { actionVersion++; const c = center(el); moveTo(c.x, c.y); return c; },
     click(el) {
+      actionVersion++;
       const c = center(el);
       moveTo(c.x, c.y);
-      setTimeout(() => {
-        arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(.8)`;
+      after(MOVE_MS, () => {
+        arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(.92)`;
         ripple(c.x, c.y, PURPLE);
-      }, 640);
-      setTimeout(() => { arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(1)`; }, 800);
+      });
+      after(MOVE_MS + 120, () => { arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(1)`; });
       return c;
     },
-    type(el) { const c = center(el); moveTo(c.x, c.y); ripple(c.x, c.y, GREEN); return c; },
-    peek(el) { const c = center(el); ripple(c.x, c.y, BLUE); return c; },
+    type(el) { actionVersion++; const c = center(el); moveTo(c.x, c.y); ripple(c.x, c.y, GREEN); return c; },
+    peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
     status() {},
     hide() {},
     idle() {}

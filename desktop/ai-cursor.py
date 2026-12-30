@@ -43,7 +43,13 @@ ULW_ALPHA = 0x00000002
 AC_SRC_OVER = 0x00
 AC_SRC_ALPHA = 0x01
 
-SIZE = 144
+BASE_SIZE = 144
+try:
+    DPI = user32.GetDpiForSystem() or 96
+except AttributeError:
+    DPI = 96
+SIZE = round(108 * DPI / 96)
+RENDER_SCALE = SIZE / BASE_SIZE
 TIP = (58, 49)  # hotspot inside the bitmap
 # Rounded, stemless pointer. The first vertex tracks the click hotspot.
 def _vertex(along, across=0.0):
@@ -202,8 +208,8 @@ def _render_bgra() -> bytes:
     out = bytearray(SIZE * SIZE * 4)
     for y in range(SIZE):
         for x in range(SIZE):
-            d = _sdf(x + 0.5, y + 0.5) - FILL_RADIUS
-            shadow = _sdf(x - 0.7, y - 1.1) - FILL_RADIUS - OUTLINE
+            d = _sdf((x + 0.5) / RENDER_SCALE, (y + 0.5) / RENDER_SCALE) - FILL_RADIUS
+            shadow = _sdf((x - 0.7) / RENDER_SCALE, (y - 1.1) / RENDER_SCALE) - FILL_RADIUS - OUTLINE
             a = 0.12 * (1 - _smooth(-1, 6, shadow))
             # Two continuous falloffs around the silhouette, transparent at the bitmap edge.
             edge = max(0.0, d - OUTLINE)
@@ -219,7 +225,7 @@ def _render_bgra() -> bytes:
                 a = a_white + a * (1 - a_white)
             a_fill = 1 - _smooth(-0.7, 0.7, d)
             if a_fill > 0:
-                pr, pg, pb = 63, 63, 69  # warm charcoal
+                pr, pg, pb = 28, 28, 33  # warm charcoal
                 r = r * (1 - a_fill) + pr * a_fill
                 g = g * (1 - a_fill) + pg * a_fill
                 b = b * (1 - a_fill) + pb * a_fill
@@ -317,7 +323,7 @@ class AiPointer:
             if want:
                 pt = POINT()
                 user32.GetCursorPos(ctypes.byref(pt))
-                pos = (pt.x - TIP[0], pt.y - TIP[1])
+                pos = (round(pt.x - TIP[0] * RENDER_SCALE), round(pt.y - TIP[1] * RENDER_SCALE))
                 if pos != last:
                     dst = POINT(*pos)
                     updated = user32.UpdateLayeredWindow(self._hwnd, None, ctypes.byref(dst),

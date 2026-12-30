@@ -45,6 +45,7 @@ function trace(message){fs.appendFileSync(path.join(DATA,'desktop-shell.log'),ne
 trace('process started');
 const mcpManager=new McpManager({dataDir:DATA,runtimeDir:path.join(__dirname,'mcp-runtime'),log:m=>trace('mcp: '+m)});
 
+let controlActivityCount=0;
 let capsuleWin=null,capsuleCount=0,capsuleTimer=null,capsuleResolve=null,glowWin=null,glowTimer=null;
 function showCapsule(danger,tool,summary,coord){try{
  const wa=screen.getPrimaryDisplay().workArea;
@@ -72,7 +73,9 @@ function showGlow(){try{
  glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},4200);
 }catch(e){trace('glow failed '+e.message);}}
 mcpManager.activityHandler=({phase,tool,args})=>{
- if(/^browser_/.test(String(tool||''))){ if(phase==='start')showGlow(); return; }
+ if(phase==='start'){controlActivityCount++;showGlow();clearTimeout(glowTimer);}
+ else{controlActivityCount=Math.max(0,controlActivityCount-1);if(controlActivityCount===0){clearTimeout(glowTimer);glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},10000);}}
+ if(/^browser_/.test(String(tool||'')))return;
  if(phase==='start'){
   capsuleCount++;
   let coord='';
@@ -80,7 +83,6 @@ mcpManager.activityHandler=({phase,tool,args})=>{
   if(Array.isArray(loc)&&loc.length>=2)coord=loc[0]+','+loc[1];
   else if(args&&typeof args.x==='number'&&typeof args.y==='number')coord=args.x+','+args.y;
   showCapsule(false,tool,'',coord);
-  showGlow();
  }else{capsuleCount=Math.max(0,capsuleCount-1);if(capsuleCount===0)hideCapsuleSoon();}
 };
 mcpManager.approveHandler=async({tool,summary,scope})=>{return await new Promise(resolve=>{capsuleResolve=resolve;showCapsule(true,tool,String(summary||'').slice(0,120));setTimeout(()=>{if(capsuleResolve===resolve){capsuleResolve=null;destroyCapsule();resolve(false);}},60000);});};

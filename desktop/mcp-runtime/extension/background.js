@@ -2,7 +2,7 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "8";
+const BRIDGE_VERSION = "10";
 const GROUP_NAME = "Arena ▸ 自动";
 const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
 const GROUP_COLOR = "purple";
@@ -19,7 +19,7 @@ function setBadge(on) {
 function connect() {
   if (ws && ws.readyState <= 1) return;
   try { ws = new WebSocket("ws://127.0.0.1:" + PORT + "/ext"); } catch (e) { schedule(); return; }
-  ws.onopen = () => { retry = 0; setBadge(true); send({ t: "hello", agent: "arena-bridge", v: 5, browser: /Edg\//.test(navigator.userAgent) ? "edge" : "chrome" }); };
+  ws.onopen = () => { retry = 0; setBadge(true); send({ t: "hello", agent: "arena-bridge", v: Number(BRIDGE_VERSION), browser: /Edg\//.test(navigator.userAgent) ? "edge" : "chrome" }); };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } handle(m); };
   ws.onclose = () => { ws = null; setBadge(false); schedule(); };
   ws.onerror = () => { try { ws.close(); } catch (e) {} };
@@ -459,31 +459,46 @@ async function cursorCall(tabId, method, selector, label) {
 }
 
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
-let arenaPointerTimer = null;
+const arenaPointerTimers = new Map();
+const arenaPointerActivities = new Map();
 async function arenaSetCursorVisible(tid, visible) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [visible], func: (v) => { const h = document.getElementById("arena-cursor-host"); if (h) h.style.display = v ? "" : "none"; } });
+    await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [visible], func: (v) => { const h = document.getElementById("arena-cursor-host"); if (h) { h.style.display = ""; h.style.transition = v ? "none" : "opacity 180ms ease-out"; h.style.opacity = v ? "1" : "0"; } } });
   } catch (e) {}
 }
 async function arenaTouchCursor(tabId, method, selector, label) {
   if (tabId == null) return;
   const tid = Number(tabId);
   try { await chrome.scripting.insertCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }); } catch (e) {}
+  clearTimeout(arenaPointerTimers.get(tid));
+  arenaPointerTimers.delete(tid);
   await cursorInject(tid);
   await arenaSetCursorVisible(tid, true);
   await cursorCall(tid, method || "point", selector || "", label || "");
-  clearTimeout(arenaPointerTimer); // 操作进行中保持显示，不计时
+  // End-of-action restoration is scheduled separately for each tab.
 }
-// 操作结束后 3 秒淡出，并恢复真实指针
+function arenaCursorBegin(tabId) {
+  if (tabId == null) return;
+  const tid = Number(tabId);
+  clearTimeout(arenaPointerTimers.get(tid));
+  arenaPointerTimers.delete(tid);
+  arenaPointerActivities.set(tid, (arenaPointerActivities.get(tid) || 0) + 1);
+}
+// 同一标签页最后一个操作结束后 10 秒淡出，并恢复真实指针。
 function arenaCursorRelease(tabId) {
   if (tabId == null) return;
   const tid = Number(tabId);
-  clearTimeout(arenaPointerTimer);
-  arenaPointerTimer = setTimeout(() => {
+  const pending = Math.max(0, (arenaPointerActivities.get(tid) || 0) - 1);
+  if (pending) { arenaPointerActivities.set(tid, pending); return; }
+  arenaPointerActivities.delete(tid);
+  clearTimeout(arenaPointerTimers.get(tid));
+  arenaPointerTimers.set(tid, setTimeout(() => {
+    arenaPointerTimers.delete(tid);
     chrome.scripting.removeCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }).catch(() => {});
     arenaSetCursorVisible(tid, false);
-  }, 10000);
+  }, 10000));
 }
+chrome.tabs.onRemoved.addListener(tid=>{clearTimeout(arenaPointerTimers.get(tid));arenaPointerTimers.delete(tid);arenaPointerActivities.delete(tid);});
 async function act(d) {
   const a = String(d.action || "").toLowerCase();
   if (a !== "eval" && a !== "upload" && a !== "batch") { if (a === "scroll" && !d.selector) { await arenaTouchCursor(d.tabId, "swipe", "", String(d.text || 600)); } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); } }
@@ -507,7 +522,7 @@ async function act(d) {
       lb = mm ? mm[1] : String(d.selector).replace(/^css=/, "").slice(0, 22);
     }
     await cursorCall(d.tabId, a === "click" ? "click" : (a === "type" ? "type" : "point"), d.selector, (labelMap[a] || a) + (lb ? " " + lb : ""));
-    await new Promise(r => setTimeout(r, 260));
+    await new Promise(r => setTimeout(r, 225));
   }
   if (a === "eval") {
     const r = await smartEval(d.tabId, d.selector || d.text || "1+1");
@@ -612,6 +627,7 @@ async function listTabs() {
 const CURSOR_ACTIONS = new Set(["navigate", "act", "read"]);
 async function handle(m) {
   const d = m.cmd || {};
+  if (CURSOR_ACTIONS.has(m.action)) arenaCursorBegin(d.tabId);
   try {
     let out = null;
     switch (m.action) {
@@ -636,7 +652,11 @@ async function handle(m) {
         break;
       }
       case "tabs.close": await chrome.tabs.remove(Number(d.tabId)); out = true; break;
-      case "tabs.activate": await chrome.tabs.update(Number(d.tabId), { active: true }); out = true; break;
+      case "tabs.activate": {
+        const tab = await chrome.tabs.update(Number(d.tabId), { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+        out = true; break;
+      }
       case "tabs.group": {
         const ids = (d.tabIds || []).map(Number);
         let gid = d.groupId || await findArenaGroup();

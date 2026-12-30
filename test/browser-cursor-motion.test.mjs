@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+function cursorRuntime() {
+  const nodes=[],timers=[];
+  function node() { const n={style:{},appendChild(){}}; nodes.push(n); return n; }
+  const document={createElement:node,createElementNS:node,documentElement:{contains:n=>nodes.includes(n),appendChild(){}},body:{appendChild(){}}};
+  const context={document,innerWidth:1000,innerHeight:800,setTimeout:(fn,ms)=>timers.push({fn,ms}),requestAnimationFrame:fn=>fn()};
+  context.window=context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(new URL('../desktop/mcp-runtime/extension/cursor.js',import.meta.url),'utf8'),context);
+  return {cursor:context.__arenaCursor,timers,arrow:()=>nodes.find(n=>n.id==='arena-cursor-arrow')};
+}
+const target=(x,y)=>({getBoundingClientRect:()=>({left:x-10,top:y-10,width:20,height:20})});
+
+test('a previous click animation cannot pull the cursor away from a newer target',()=>{
+ const {cursor,timers,arrow}=cursorRuntime();
+ cursor.click(target(100,200));
+ cursor.point(target(500,600));
+ for(const {fn} of timers)fn();
+ assert.equal(arrow().style.transform,'translate(500px, 600px)');
+});
+
+test('a previous scroll swipe cannot overwrite a newer click position',()=>{
+ const {cursor,timers,arrow}=cursorRuntime();
+ cursor.swipe(null,'600');
+ cursor.point(target(200,300));
+ for(const {fn} of timers)fn();
+ assert.equal(arrow().style.transform,'translate(200px, 300px)');
+});
+
+test('click feedback begins when the short movement ends and uses a subtle press',()=>{
+ const {cursor,timers,arrow}=cursorRuntime();
+ cursor.click(target(100,200));
+ assert.equal(timers[0].ms,200);
+ timers[0].fn();
+ assert.match(arrow().style.transform,/scale\(\.92\)/);
+ timers[1].fn();
+ assert.match(arrow().style.transform,/scale\(1\)/);
+});

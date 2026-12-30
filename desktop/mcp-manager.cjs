@@ -30,10 +30,10 @@ const DANGEROUS_TOOLS = new Set(['PowerShell', 'Registry', 'browser_evaluate', '
 const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久', session: '本次运行', '24h': '1 天' };
 const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0, session: 0, '24h': 86400e3 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
-function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器工具与桌面控制一致：显示胶囊与蓝光
+function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器也触发活动钩子；main 按浏览器/桌面分别选择蓝光和胶囊
 const BROWSER_TOOLS = [
   { name: 'browser_status', description: '查看浏览器扩展连接状态', inputSchema: { type: 'object', properties: {} } },
-  { name: 'browser_tabs', description: '列出/新建/关闭/分组我真实浏览器里的标签页。action: list | new | close | group。new 新开标签并自动加入 Arena 标签组，incognito:true 开无痕窗口（需在 Chrome 扩展设置开启「在无痕模式下启用」，未开启返回明确错误）；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
+  { name: 'browser_tabs', description: '列出/新建/切换/关闭/分组真实浏览器标签页。action: list | new | activate | close | group。activate 携带 tabId，将目标标签及其浏览器窗口切到前台，适合需要看见操作的任务；new 新开后台标签并自动加入 Arena 标签组；incognito:true 开无痕窗口，需扩展无痕权限；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'activate', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
   { name: 'browser_navigate', description: '在我已登录的真实浏览器打开指定 URL：带 tabId 在该标签打开，不带则新开标签并自动加入 Arena 标签组', inputSchema: { type: 'object', properties: { url: { type: 'string' }, tabId: { type: 'number' } }, required: ['url'] } },
   { name: 'browser_click', description: '按 CSS 选择器或 text=文案点击页面元素', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' } }, required: ['selector'] } },
   { name: 'browser_type', description: '向输入框输入文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, text: { type: 'string' } }, required: ['selector', 'text'] } },
@@ -401,10 +401,10 @@ class McpManager {
           this.extSocket = socket; this.extReady = true; this.extInfo = msg.agent || 'browser'; this.extBrowser = (msg.browser === 'edge' || msg.browser === 'chrome') ? msg.browser : (socket._arenaBrowser || null);
           for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展重连，请求已取消')); }
           this._extPending.clear();
-          if(msg.v!==8 && !this.extVersionChecked){
+          if(msg.v!==10 && !this.extVersionChecked){
             this.extVersionChecked=true;
             this._sendExt('version').then(v=>{
-              if(this.extSocket===socket&&String(v)!=='8')return this._sendExt('reload');
+              if(this.extSocket===socket&&String(v)!=='10')return this._sendExt('reload');
             }).catch(()=>{});
           }
           continue;
@@ -443,6 +443,11 @@ class McpManager {
         return '### Result\n- created tabId=' + r.tabId + ' ' + (a.url || 'about:blank');
       }
       if (action === 'close') { await this._sendExt('tabs.close', { tabId: Number(a.tabId) }); return '### Result\n- closed tabId=' + a.tabId; }
+      if (action === 'activate') {
+        if (!Number.isInteger(a.tabId) || a.tabId <= 0) throw new Error('activate requires a valid tabId');
+        await this._sendExt('tabs.activate', { tabId: a.tabId });
+        return '### Result\n- activated tabId=' + a.tabId;
+      }
       if (action === 'group') {
         const r = await this._sendExt('tabs.group', { tabIds: a.tabIds || [Number(a.tabId)], name: a.name, color: a.color });
         return '### Result\n- groupId=' + r.groupId + ' name=' + (r.name || a.name || 'Arena');
@@ -789,6 +794,9 @@ class McpManager {
           t=t.split('max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))').join('max(1, min(32, max(abs(x - cx), abs(y - cy)) // 30))');
           t=t.split('sleep(0.003)').join('sleep(0)');
           t=t.split('sleep(0.001)').join('sleep(0)');
+          // Keep the real input cursor and its visual overlay together. A short
+          // eased move is visible; sleep(0) made all intermediate points vanish.
+          t=t.replace(/(    def move\(self, loc:[\s\S]*?)(?=\n    def )/, block=>block.replace(/sleep\(0\)/g,'sleep(0.004)'));
           t=t.split('uia.PressMouse(cx, cy, waitTime=0.05)').join('uia.PressMouse(cx, cy, waitTime=0.01)');
           t=t.split('uia.ReleaseMouse(waitTime=0.05)').join('uia.ReleaseMouse(waitTime=0.01)');
           t=t.split('cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)').join('cx + round((x - cx) * (1 - (1 - step / steps) ** 2)), cy + round((y - cy) * (1 - (1 - step / steps) ** 2))');
@@ -1438,7 +1446,7 @@ class McpManager {
       '   URL: {{BASE}}/browser/mcp',
       '   工具：{{BROWSER_TOOLS}}',
       isBridge
-        ? '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。'
+        ? '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。需要看见操作时，用 browser_tabs action=activate + tabId 把目标标签及浏览器窗口切到前台。'
         : '   用法：先 browser_navigate 或 browser_tabs 打开/切换页面，browser_snapshot 获取页面结构与元素引用；',
       isBridge
         ? '   新开网页用 browser_tabs action=new + url，新标签会自动进 Arena 标签组（已有组就加入该组）；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。'
