@@ -2012,6 +2012,12 @@ function trayMenuTemplate(){
   ];
 }
 function rebuildTrayMenu(){try{if(tray)tray.setContextMenu(require('electron').Menu.buildFromTemplate(trayMenuTemplate()));}catch(e){trace('tray menu failed: '+String(e.message||e));}}
+function promoteTrayIcon(){
+  // Win11 默认把新托盘图标收进“显示隐藏的图标”收纳区；把本程序自己的图标设为常显（等价于 任务栏设置→其他系统托盘图标→打开）
+  if(process.platform!=='win32')return;
+  const ps="$ErrorActionPreference='SilentlyContinue';$root='HKCU:\\Control Panel\\NotifyIconSettings';$exe=[System.IO.Path]::GetFullPath($env:PROMOTE_EXE);foreach($k in (Get-ChildItem $root)){ $p=Get-ItemProperty $k.PSPath; if($p.ExecutablePath -and ([System.IO.Path]::GetFullPath($p.ExecutablePath) -ieq $exe) -and (-not $p.IsPromoted)){ Set-ItemProperty $k.PSPath -Name IsPromoted -Type DWord -Value 1; Write-Output ('promoted '+$k.PSChildName) } }";
+  try{require('node:child_process').execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',ps],{windowsHide:true,timeout:15000,env:{...process.env,PROMOTE_EXE:process.execPath}},(err,stdout)=>{if(String(stdout||'').trim())trace('tray '+String(stdout).trim());});}catch(e){trace('tray promote failed: '+String(e.message||e));}
+}
 function createTray(){
   if(tray)return;
   try{
@@ -2021,6 +2027,7 @@ function createTray(){
     tray.on('double-click',()=>showMainWindow());
     rebuildTrayMenu();
     setInterval(()=>{if(tray)rebuildTrayMenu();},5000).unref?.();
+    setTimeout(promoteTrayIcon,1500);setTimeout(promoteTrayIcon,6000);
     trace('tray created');
   }catch(e){tray=null;trace('tray create failed: '+String(e.message||e));}
 }
