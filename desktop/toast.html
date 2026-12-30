@@ -884,7 +884,7 @@ $('pelStart').addEventListener('click',async()=>{
   if(!pelForm.infinite&&!(pelForm.times>=1)){setErr('pelErr','次数至少为 1');return;}
   setErr('pelErr','');busy=true;const btn=$('pelStart');btn.disabled=true;btn.textContent='启动中…';
   try{
-    const payload={times:Number(pelForm.times||5),infinite:!!pelForm.infinite,intervalSec:Number(pelForm.intervalSec||30),scoreMode:pelForm.scoreMode,score:pelForm.scoreMode!=='none'};
+    const payload={times:Number(pelForm.times||5),infinite:!!pelForm.infinite,intervalSec:Number(pelForm.intervalSec),scoreMode:pelForm.scoreMode,score:pelForm.scoreMode!=='none'};
     await toastBridge.act('pelican-start',payload);
     pel={running:true,stop:false,done:0,total:payload.infinite?0:payload.times,infinite:payload.infinite,results:[],current:{phase:'send',index:1},scoreMode:payload.scoreMode,intervalSec:payload.intervalSec};
     panel='pelProgress';renderAll();

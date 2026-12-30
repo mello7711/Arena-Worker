@@ -1380,8 +1380,8 @@ async function pelicanWaitVisual(timeoutMs){
   while(Date.now()<end){
     if(pelicanAuto.stop)return null;
     const v=await pelicanFindVisual();
-    if(v){await pelicanSleep(10000);if(pelicanAuto.stop)return null;return await pelicanFindVisual()||v;}
-    await pelicanSleep(5000);
+    if(v){if(!await pelicanSleepOrStop(10000))return null;return await pelicanFindVisual()||v;}
+    if(!await pelicanSleepOrStop(5000))return null;
   }
   return null;
 }
@@ -1841,7 +1841,7 @@ function pelicanArchiveByTier(tiers){
   return {ok:true,moved,already,skipped:scan.skipped,counts:Object.fromEntries(Object.entries(scan.groups).map(([k,v])=>[k,v.filter(x=>!x.archived).length]))};
 }
 function pelicanStatusSnapshot(){return {ok:true,running:pelicanAuto.running,stop:pelicanAuto.stop,done:pelicanAuto.done,total:pelicanAuto.total,infinite:pelicanAuto.infinite,round:pelicanAuto.round,totalRounds:pelicanAuto.totalRounds,x:pelicanAuto.x,score:pelicanAuto.score,scoreMode:pelicanAuto.scoreMode,intervalSec:pelicanAuto.intervalSec,current:pelicanAuto.current,results:pelicanAuto.results,lastError:pelicanAuto.lastError,startedAt:pelicanAuto.startedAt};}
-function pelicanStop(){pelicanAuto.stop=true;return {ok:true,stopping:true};}
+function pelicanStop(){if(!pelicanAuto.running)return {ok:true,note:'not running'};pelicanAuto.stop=true;return {ok:true,stopping:true};}
 let startingTest=false;
 async function harvestAction(action,data){
   if(action==='harvest-status'){
@@ -2004,7 +2004,7 @@ async function pelicanAutoRun(total,opts={}){
   }catch(e){
     pelicanAuto.lastError=String(e.message||e);
   }finally{
-    pelicanAuto.running=false;pelicanAuto.current=null;
+    pelicanAuto.running=false;pelicanAuto.current=null;pelicanAuto.stop=false;
   }
 }
 function saveProxyVault(){if(!safeStorage.isEncryptionAvailable())throw Error('系统加密不可用');const tmp=PROXY_VAULT+'.tmp';fs.writeFileSync(tmp,safeStorage.encryptString(JSON.stringify(proxyData)));fs.renameSync(tmp,PROXY_VAULT);}

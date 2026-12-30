@@ -1469,10 +1469,11 @@ async function hvStatus() {
 async function hvPoll() { try { await hvStatus(); } catch { /* keep polling */ } }
 async function hvStart() {
   const scoreMode = (document.querySelector('input[name="hvScoreMode"]:checked') || {}).value || "none";
+  const hvIntervalRaw = $("#hvInterval").value.trim();
   const payload = {
     times: Number($("#hvTimes").value || 5),
     infinite: $("#hvInfinite").checked,
-    intervalSec: Number($("#hvInterval").value || 30),
+    intervalSec: hvIntervalRaw === "" ? 30 : Number(hvIntervalRaw),
     scoreMode,
     score: scoreMode !== "none",
   };

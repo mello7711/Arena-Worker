@@ -263,6 +263,9 @@ export class Harvester {
           round.ok = true;
           this.state.ok += 1;
           this.consecutiveFails = 0;
+          // Failures are logged per round; once one succeeds again the run is
+          // healthy, so don't leave an old error to be shown as the stop reason.
+          this.state.lastError = null;
           log.info("harvest", "round ok", { index: i, sessionId: state.id, model: record.Model });
         } catch (error) {
           this.waitingForHuman = false;
