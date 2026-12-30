@@ -848,35 +848,6 @@ export function createServer({ bridge, config }) {
     // observing a run; merely loading the Session page produces no run, so a
     // "just re-read the page" version of this could never succeed. The cost is
     // the same as 体检: a short message is appended to the transcript.
-    if (req.method === "POST" && url.pathname === "/api/pool/reprobe") {
-      try {
-        const sid = await poolSessionId(req, res);
-        if (!sid) return;
-        const prompt = `[arena-bridge model probe ${crypto.randomBytes(4).toString("hex")}] Reply with just: OK`;
-        turnsInFlight += 1;
-        let outcome;
-        try {
-          outcome = await runReprobe({
-            bridge,
-            sessionId: sid,
-            accountEmail: sessionAccountEmail(config.archiveDir, sid),
-            prompt,
-          });
-        } finally {
-          turnsInFlight -= 1;
-        }
-        const { found, failure } = outcome;
-        if (!found?.model) {
-          return json(res, 200, { ok: false, sessionId: sid, unresolved: true, error: failure || found?.error || null });
-        }
-        const updated = updateModel(config.archiveDir, sid, found.model);
-        log.info("server", "pool reprobe", { sessionId: sid, model: found.model, updated: Boolean(updated) });
-        return json(res, 200, { ok: true, sessionId: sid, model: found.model, updated: Boolean(updated) });
-      } catch (error) {
-        return json(res, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
-      }
-    }
-
     // 补标（指纹） — identify a Model by fingerprint when the probe cannot.
     //
     // The 补标 route above reads the Model from a run the probe observed. That
@@ -1053,97 +1024,10 @@ export function createServer({ bridge, config }) {
     }
 
     // 只读调试：dump 面板窗口当前页面结构（供删除排障，不产生任何修改）
-    if (req.method === "GET" && url.pathname === "/api/pool/debug-dom") {
-      try {
-        const account = bridge.credentials.primary();
-        const out = { account: account?.email };
-        await bridge.browser.withAccount(account, async () => {
-          const page = await bridge.browser.getPage(account, "reprobe");
-          const info = await page
-            .evaluate(() => ({
-              url: location.href,
-              title: document.title,
-              bodyHead: (document.body?.innerText || "").slice(0, 500),
-              agentLinks: Array.from(document.querySelectorAll("a[href*='/agent/']"))
-                .map((a) => ({ href: a.getAttribute("href"), txt: (a.innerText || "").trim().slice(0, 25) }))
-                .slice(0, 20),
-              menuActionBtns: document.querySelectorAll("button[data-sidebar='menu-action']").length,
-              dialogs: Array.from(document.querySelectorAll("[role='dialog'],[role='alertdialog']"))
-                .map((d) => (d.innerText || "").slice(0, 200)),
-            }))
-            .catch((e) => ({ url: page.url(), err: e.message }));
-          out.page = info;
-        });
-        return json(res, 200, out);
-      } catch (error) {
-        return json(res, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
-      }
-    }
-
     // 清理 — delete Sessions on BOTH sides: Arena's own conversation (driven
     // through the owning account's page, same sidebar UI a human would use)
     // and the local archive row. Irreversible on both sides; the GUI confirms.
     // Refused while a fingerprint turn is in flight — pages must not be shared.
-    if (req.method === "POST" && url.pathname === "/api/pool/purge") {
-      try {
-        if (turnsInFlight > 0) {
-          return json(res, 409, { error: { message: "有识别轮次正在进行，等它结束后再清理" } });
-        }
-        const body = await readBody(req);
-        const requested = (Array.isArray(body.sessionIds) ? body.sessionIds : [body.sessionId])
-          .map((s) => String(s || "").trim())
-          .filter(isSessionId);
-        if (!requested.length) {
-          return json(res, 400, { error: { message: "sessionIds must be a non-empty array of UUIDs" } });
-        }
-        const entries = readEntries(config.archiveDir, { strict: true });
-        const results = [];
-        for (const sid of requested) {
-          const entry = entries.find((e) => String(e.Url || "").toLowerCase().includes(`/agent/${sid.toLowerCase()}`));
-          const accountEmail = String(entry?.Email || "").trim();
-          let siteDeleted = false;
-          let siteError = null;
-          try {
-            const account = bridge.credentials.forSession(accountEmail);
-            await bridge.browser.withAccount(account, async () => {
-              // "purge" is not a whitelisted page purpose; reprobe is the same
-              // shape of work — one admin page per account, driven turnless.
-              const page = await bridge.browser.getPage(account, "reprobe");
-              const target = `https://arena.ai/agent/${sid}`;
-              if (new URL(page.url()).pathname !== `/agent/${sid}`) {
-                await page.goto(target, { waitUntil: "domcontentloaded", timeout: 60000 });
-              }
-              await deleteConversation(page, sid);
-            });
-            siteDeleted = true;
-          } catch (e) {
-            siteError = String(e?.message || e);
-          }
-          let localRemoved = false;
-          if (siteDeleted) {
-            try {
-              const removed = removeEntries(config.archiveDir, [sid]);
-              localRemoved = removed.length > 0;
-              // Derived state must not outlive the Session: same rule as the
-              // plain delete route — bindings and the active pointer included.
-              for (const gone of removed.map((e) => sessionIdFromUrl(e.Url)).filter(Boolean)) {
-                poolState = forgetSession(poolState, gone);
-                if (gone.toLowerCase() === activeSession.toLowerCase()) activeSession = "";
-              }
-            } catch (e) {
-              siteError = siteError || String(e?.message || e);
-            }
-          }
-          results.push({ sessionId: sid, siteDeleted, localRemoved, error: siteDeleted && localRemoved ? null : (siteError || "未完成") });
-        }
-        const purged = results.filter((r) => r.siteDeleted && r.localRemoved).length;
-        log.info("server", "pool purge", { requested: requested.length, purged });
-        return json(res, 200, { ok: true, purged, results });
-      } catch (error) {
-        return json(res, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
-      }
-    }
-
     // 归档 — 把会话在 Arena 官方侧移入「已归档」（不删除本地记录）。
     // 机制：在面板窗口侧栏逐会话点 Archive（同 purge 的页面驱动，只归档不删）。
     if (req.method === "POST" && url.pathname === "/api/pool/archive") {
@@ -1198,29 +1082,6 @@ export function createServer({ bridge, config }) {
     // irreversible operator action here, so it is keyed and explicit: the GUI
     // confirms first, and the response says exactly what went. Only the local
     // archive is touched; the Session on Arena's side is not ours to remove.
-    if (req.method === "POST" && url.pathname === "/api/pool/delete") {
-      try {
-        const body = await readBody(req);
-        const requested = (Array.isArray(body.sessionIds) ? body.sessionIds : [body.sessionId])
-          .map((s) => String(s || "").trim())
-          .filter(isSessionId);
-        if (!requested.length) {
-          return json(res, 400, { error: { message: "sessionIds must be a non-empty array of UUIDs" } });
-        }
-        const removed = removeEntries(config.archiveDir, requested);
-        const gone = removed.map((e) => sessionIdFromUrl(e.Url)).filter(Boolean);
-        // Derived state must not outlive the Session: a stale health row is
-        // harmless, but a stale Binding would keep pointing callers at nothing.
-        for (const sid of gone) poolState = forgetSession(poolState, sid);
-        if (gone.some((sid) => sid.toLowerCase() === activeSession.toLowerCase())) activeSession = "";
-        savePoolState(config, poolState);
-        log.info("server", "pool delete", { requested: requested.length, removed: gone.length });
-        return json(res, 200, { ok: true, requested: requested.length, removed: gone, notFound: requested.length - gone.length });
-      } catch (error) {
-        return json(res, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
-      }
-    }
-
     // 额度 — read the active account's remaining quota on demand. Manual only,
     // and never another account: switching credential tears down that Account's
     // browser context, which would kill whatever turn is in flight.
@@ -1317,18 +1178,6 @@ export function createServer({ bridge, config }) {
     if (url.pathname === "/api/pelican/archive-list") {
       const r = await desktopPelicanInvoke(config, "pelican-archive-list", {}); // 不按日期：全部日期按档合并
       if (r && r.error) return json(res, 400, { error: { message: r.error } });
-      return json(res, 200, r);
-    }
-    if (req.method === "POST" && url.pathname === "/api/pelican/archive") {
-      const body = await readBody(req);
-      const r = await desktopPelicanInvoke(config, "pelican-archive", { tiers: body.tiers || [] }); // 不按日期
-      if (!r || r.error) return json(res, 400, { error: { message: (r && r.error) || "归档失败" } });
-      return json(res, 200, r);
-    }
-    if (req.method === "POST" && url.pathname === "/api/pelican/open-folder") {
-      const body = await readBody(req);
-      const r = await desktopPelicanInvoke(config, "pelican-open-folder", { date: body.date || "", name: body.name || "" });
-      if (!r || r.error) return json(res, 400, { error: { message: (r && r.error) || "打开失败" } });
       return json(res, 200, r);
     }
     if (req.method === "POST" && url.pathname === "/api/pelican/archive-one") {

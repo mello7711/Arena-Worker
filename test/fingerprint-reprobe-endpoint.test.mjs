@@ -193,7 +193,7 @@ test("pool actions reject non-object JSON bodies without rereading the request",
   const fx = fixture();
   const before = readStore(fx.dataDir).records.length;
   await withServer(fx, REPLY_FOR(70), async ({ port, seen }) => {
-    for (const action of ["fingerprint-reprobe", "reprobe", "verify"]) {
+    for (const action of ["fingerprint-reprobe", "verify"]) {
       for (const body of [null, [], 17, "invalid"]) {
         const res = await fetch(`http://127.0.0.1:${port}/api/pool/${action}`, {
           method: "POST",

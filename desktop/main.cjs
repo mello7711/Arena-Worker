@@ -1033,7 +1033,6 @@ ipcMain.handle('workbench',async(event,action,data={})=>{
  case 'pelican-auto-stop':{return pelicanStop();}
  case 'pelican-auto-status':{return pelicanStatusSnapshot();}
  case 'pelican-archive-list':{const sc=pelicanArchiveScanAll();return {ok:true,exists:sc.exists,dayDir:sc.dayDir,total:sc.total,dates:sc.dates,counts:Object.fromEntries(Object.entries(sc.groups).map(([k,v])=>[k,v.filter(x=>!x.archived).length])),groups:sc.groups,skipped:sc.skipped};}
- case 'pelican-archive':{return pelicanArchiveByTier(data&&data.tiers);}
 case 'pelican-archive-one':{
   const d=String((data&&data.date)||'').trim();
   const name=String((data&&data.name)||'').trim();
@@ -1085,16 +1084,6 @@ case 'pelican-score-one':{
   if(fs.existsSync(dest))return {ok:true,already:true,name:newName,oldName:name,tier:pelicanTier(score,'still'),date:item.date,score,to:item.date+'\\'+newName};
   fs.renameSync(path.join(dayDir,name),dest);
   return {ok:true,scored:true,name:newName,oldName:name,tier:pelicanTier(score,'still'),date:item.date,score,mode:'still',to:item.date+'\\'+newName};
-}
-case 'pelican-open-folder':{
-  const d=String((data&&data.date)||'').trim();
-  const name=String((data&&data.name)||'').trim();
-  const scan=pelicanArchiveScanAll();
-  const item=pelicanFindItem(scan,name,d||null);
-  if(!item)throw Error('找不到这个对话文件夹：'+name);
-  const dayDir=path.join(scan.dayDir,item.date);
-  const full=item.archived?path.join(dayDir,item.tier,item.normalized):path.join(dayDir,item.name);
-  const error=await shell.openPath(full);if(error)throw Error(error);return {ok:true};
 }
 case 'pelican-open-session':{
   // 鹈鹕“打开”：照抄指纹的 open-session，在右侧 Arena 视图直接跳到这个会话页。
@@ -1819,26 +1808,6 @@ function pelicanFindItem(scan,name,date){
   const s=(scan.skipped||[]).find(x=>x.name===name&&(!date||x.date===date));
   if(s)return {...s,unscored:true};
   return null;
-}
-function pelicanArchiveByTier(tiers){
-  const scan=pelicanArchiveScanAll();
-  if(!scan.exists)return {ok:false,error:'还没有鹈鹕文件夹：'+scan.dayDir};
-  const wanted=(Array.isArray(tiers)?tiers:[]).filter(t=>['优','良','中','差'].includes(t));
-  if(!wanted.length)return {ok:false,error:'先勾要归档的档位'};
-  const moved=[],already=[];
-  for(const tier of wanted){
-    for(const item of scan.groups[tier].filter(x=>!x.archived)){
-      const dayDir=path.join(scan.dayDir,item.date);
-      const destDir=path.join(dayDir,tier);
-      const src=path.join(dayDir,item.name);
-      const dest=path.join(destDir,item.normalized);
-      if(fs.existsSync(dest)){already.push({name:item.name,tier,date:item.date,to:item.date+'\\'+tier+'\\'+item.normalized,reason:'目标里已经有了'});continue;}
-      fs.mkdirSync(destDir,{recursive:true});
-      fs.renameSync(src,dest);
-      moved.push({name:item.name,tier,date:item.date,score:item.score,mode:item.mode,to:item.date+'\\'+tier+'\\'+item.normalized});
-    }
-  }
-  return {ok:true,moved,already,skipped:scan.skipped,counts:Object.fromEntries(Object.entries(scan.groups).map(([k,v])=>[k,v.filter(x=>!x.archived).length]))};
 }
 function pelicanStatusSnapshot(){return {ok:true,running:pelicanAuto.running,stop:pelicanAuto.stop,done:pelicanAuto.done,total:pelicanAuto.total,infinite:pelicanAuto.infinite,round:pelicanAuto.round,totalRounds:pelicanAuto.totalRounds,x:pelicanAuto.x,score:pelicanAuto.score,scoreMode:pelicanAuto.scoreMode,intervalSec:pelicanAuto.intervalSec,current:pelicanAuto.current,results:pelicanAuto.results,lastError:pelicanAuto.lastError,startedAt:pelicanAuto.startedAt};}
 function pelicanStop(){if(!pelicanAuto.running)return {ok:true,note:'not running'};pelicanAuto.stop=true;return {ok:true,stopping:true};}
