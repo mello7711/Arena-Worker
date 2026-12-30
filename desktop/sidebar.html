@@ -359,15 +359,15 @@ body.mcp-modal .mcp-modal-head{display:flex;-webkit-app-region:drag;align-items:
 body.mcp-modal .mcp-modal-head h1{margin:0;flex:0 0 auto;font-weight:650;letter-spacing:normal;font-size:16px}
 body.mcp-modal .mcp-badge{padding:3px 10px;gap:5px}
 body.mcp-modal .mcp-side-nav{display:flex;grid-column:1;grid-row:2;flex-direction:row;align-items:stretch;border-bottom:1px solid var(--line);gap:14px;padding:0 22px!important;overflow:hidden}
-body.mcp-modal .mcp-title{font-weight:650;letter-spacing:.2px;display:flex;align-items:center;font-size:20px;min-height:30px;margin:0 0 18px}
+body.mcp-modal .mcp-title{font-weight:650;letter-spacing:.2px;display:flex;align-items:center;font-size:20px;min-height:30px;margin:0 0 12px}
 body.mcp-modal .mcp-status-grid{flex-direction:column;display:grid;gap:14px}
-body.mcp-modal .mcp-status-item{border-bottom:1px solid var(--line);min-width:0;border:1px solid var(--line);padding-block:9px;background:var(--mcp-surface);border-radius:10px;padding:16px 18px}
+body.mcp-modal .mcp-status-item{border-bottom:1px solid var(--line);min-width:0;border:1px solid var(--line);background:var(--mcp-surface);border-radius:10px;padding:12px 16px}
 body.mcp-modal .mcp-desc{color:var(--text2);margin:4px 0 0 12px;word-break:break-word;font-size:13.5px;line-height:1.6;margin-top:6px}
-body.mcp-modal .mcp-tunnel{border:1px solid var(--line);background:var(--page);border-radius:11px;padding:18px 20px;margin-top:16px}
+body.mcp-modal .mcp-tunnel{border:1px solid var(--line);background:var(--page);border-radius:11px;padding:14px 18px;margin-top:12px}
 body.mcp-modal .mcp-tunnel-head{margin-bottom:6px}
 body.mcp-modal .mcp-tunnel-head svg{width:19px;height:19px}
 body.mcp-modal .mcp-tunnel-sub{color:var(--text2);line-height:1.55;margin-bottom:10px}
-body.mcp-modal .mcp-tun-row{border-radius:8px;padding:10px 12px;margin-top:8px;gap:12px}
+body.mcp-modal .mcp-tun-row{border-radius:8px;padding:8px 12px;margin-top:6px;gap:12px}
 body.mcp-modal .mcp-tun-ico{border-radius:7px;width:34px;height:34px}
 body.mcp-modal .mcp-tun-ico svg{width:19px;height:19px}
 body.mcp-modal .mcp-tun-desc{color:var(--text2);line-height:1.5;margin-top:2px}
@@ -411,8 +411,21 @@ body.mcp-modal .mcp-side-nav button{text-align:left;border:none;color:var(--text
 body.mcp-modal .mcp-side-nav svg{width:17px!important;height:17px!important}
 body.mcp-modal .list{padding:0;background:var(--page);min-width:0;grid-column:1;grid-row:3;border-radius:11px;scrollbar-color:var(--muted) transparent;margin:12px!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin!important;min-height:0!important}
 body.mcp-modal .list::-webkit-scrollbar{height:6px;display:block!important;width:8px!important}
-body.mcp-modal .mcpview{gap:14px;min-width:0;margin:0 auto;display:flex;flex-direction:column;justify-content:flex-start!important;max-width:970px;padding:26px clamp(20px,3vw,36px) 32px!important;box-sizing:border-box;height:auto!important;max-height:none!important;overflow:visible!important}
+body.mcp-modal .mcpview{gap:14px;min-width:0;margin:0 auto;display:flex;flex-direction:column;justify-content:flex-start!important;max-width:970px;padding:18px clamp(20px,3vw,36px) 16px!important;box-sizing:border-box;height:auto!important;max-height:none!important;overflow:visible!important}
 body.mcp-modal .mcp-card{background:var(--page);border:none;box-shadow:none;margin:0;border-radius:20px;padding:0;max-height:none!important;overflow:visible!important}
+/* local MCP popup: title, nav and content one surface, same color as sidebar; light/dark follows --side */
+html:has(body.mcp-modal),body.mcp-modal{background:var(--side);--page:var(--side)}
+body.mcp-modal .side,body.mcp-modal .mcp-modal-head,body.mcp-modal .mcp-side-nav,body.mcp-modal .list{background:var(--side)}
+/* local MCP popup: immersive scrollbar, same color as sidebar */
+body.mcp-modal .list{scrollbar-color:var(--side) var(--side)}
+body.mcp-modal .list::-webkit-scrollbar-track{background:var(--side)}
+body.mcp-modal .list::-webkit-scrollbar-thumb{background:var(--side);border:2px solid var(--side)}
+body.mcp-modal textarea.mcp-template{scrollbar-color:var(--side) var(--side)!important}
+body.mcp-modal textarea.mcp-template::-webkit-scrollbar-track{background:var(--side)!important}
+body.mcp-modal textarea.mcp-template::-webkit-scrollbar-thumb{background:var(--side)!important}
+body.mcp-modal .list{scrollbar-width:thin!important}
+body.mcp-modal .list::-webkit-scrollbar{width:8px!important;display:block!important}
+body.mcp-modal .list::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important}
 </style></head>
 <body>
 <div class="side">

@@ -127,7 +127,7 @@ try{
 try{
  const hideAllScrollbars=(contents)=>{
   const css='*{scrollbar-width:none!important}::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
-  const inject=()=>{try{contents.insertCSS(css,{cssOrigin:'user'}).catch(()=>{});}catch{}};
+  const inject=()=>{try{if(contents.getURL().includes('mcp=1'))return;contents.insertCSS(css,{cssOrigin:'user'}).catch(()=>{});}catch{}}; // local MCP popup keeps immersive same-color scrollbar
   contents.on('dom-ready',inject);
   contents.on('did-finish-load',inject);
  };
@@ -518,6 +518,7 @@ function applyShellTheme(p){
   try{win.setBackgroundColor(p.side);}catch{}
   try{win.webContents.executeJavaScript('document.documentElement.style.background=document.body.style.background='+JSON.stringify(p.side)).catch(()=>{});}catch{} // 壳页底色（顶部露出那一条）跟主题走
   try{sidebar?.setBackgroundColor(p.side);}catch{}
+  try{if(mcpWin&&!mcpWin.isDestroyed())mcpWin.setBackgroundColor(p.side);}catch{}
   try{if(divider&&!divider.webContents.isDestroyed())divider.setBackgroundColor(p.side);}catch{}
   try{if(windowdots&&!windowdots.webContents.isDestroyed())windowdots.setBackgroundColor('#00000000');}catch{}
   try{if(arena&&!arena.webContents.isDestroyed()){arena.setBackgroundColor(p.side);arena.webContents.send('arena-corner-color',p.side);}}catch{} // 圆角靠CSS裁切后露出的四角底色，不用原生setBorderRadius（会假死）
@@ -600,7 +601,9 @@ function openMcpWindow(){
     webPreferences:{preload:path.join(__dirname,'sidebar-preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
   mcpWin.setMenuBarVisibility(false);
   mcpWin.once('ready-to-show',()=>{mcpWin?.show();mcpWin?.focus();});
-  mcpWin.webContents.on('did-finish-load',()=>applyShellTheme(currentPalette()));
+  const fitMcpZoom=()=>{try{if(!mcpWin||mcpWin.isDestroyed())return;const b=mcpWin.getContentBounds();const z=Math.min(1,Math.max(0.72,Math.min(b.width/940,b.height/640)*0.95));mcpWin.webContents.setZoomFactor(z);}catch{}};
+  mcpWin.webContents.on('did-finish-load',()=>{fitMcpZoom();applyShellTheme(currentPalette());});
+  mcpWin.on('resize',fitMcpZoom);
   mcpWin.webContents.on('before-input-event',(e,input)=>{if(input.type==='keyDown'&&input.key==='Escape')mcpWin?.close();});
   let mcpHiddenByMain=false;
   const onMainMin=()=>{ if(mcpWin&&!mcpWin.isDestroyed()&&mcpWin.isVisible()){mcpHiddenByMain=true;mcpWin.hide();} };
@@ -2012,7 +2015,14 @@ app.on('second-instance',(_e,argv)=>{win?.show();win?.focus();if((argv||[]).incl
 app.on('before-quit',()=>{try{workspaceServer?.close();}catch{}});
 app.on('before-quit',async event=>{if(quitting)return;event.preventDefault();quitting=true;try{await proxyRuntime?.close();}catch{} try{await mcpManager.stopAll({closeGateway:true});}catch{} if(backend&&!backend.killed){await new Promise(res=>{const to=setTimeout(()=>{try{require('node:child_process').execFile('taskkill',['/T','/F','/PID',String(backend.pid)],()=>{});}catch{} res();},3000); backend.once('exit',()=>{clearTimeout(to);res();}); try{backend.kill();}catch{clearTimeout(to);res();}});} app.quit();});
 app.whenReady().then(async()=>{
- net.createServer(socket=>{socket.once('data',data=>{const command=data.toString().trim();if(command==='quit'){socket.end('ok');app.quit();}else if(command==='status'){socket.end(JSON.stringify({visible:win?.isVisible(),enabled:win?.isEnabled(),minimized:win?.isMinimized(),focused:win?.isFocused(),children:win?.getChildWindows().length,modal,views:win?.contentView.children.map(v=>({bounds:v.getBounds(),visible:v.getVisible(),destroyed:v.webContents.isDestroyed()}))}));}else socket.end();});}).listen(PIPE);
+ net.createServer(socket=>{socket.once('data',async data=>{const command=data.toString().trim();try{
+   if(command==='quit'){socket.end('ok');app.quit();}
+   else if(command==='status'){socket.end(JSON.stringify({visible:win?.isVisible(),enabled:win?.isEnabled(),minimized:win?.isMinimized(),focused:win?.isFocused(),children:win?.getChildWindows().length,modal,views:win?.contentView.children.map(v=>({bounds:v.getBounds(),visible:v.getVisible(),destroyed:v.webContents.isDestroyed()}))}));}
+   else if(command==='mcp-status'){const st=mcpManager.status();socket.end(JSON.stringify({ready:st.ready,mode:st.tunnel.mode,publicUrl:st.tunnel.publicUrl,running:st.tunnel.running,error:st.tunnel.error,cfWarmUrl:st.tunnel.cfWarmUrl,cfRateLimitedUntil:st.tunnel.cfRateLimitedUntil,tailscale:st.tunnel.tailscale,server:st.tunnel.server}));}
+   else if(command.startsWith('tunnel:')){const mode=command.slice(7);await mcpManager.setTunnelMode(mode);const st=mcpManager.status();socket.end(JSON.stringify({ok:true,mode:st.tunnel.mode,publicUrl:st.tunnel.publicUrl,ready:st.ready,cfWarmUrl:st.tunnel.cfWarmUrl}));}
+   else if(command==='coldstart-check'){await mcpManager.ensureReady();const pack=mcpManager.buildColdstart();const st=mcpManager.status();socket.end(JSON.stringify({ok:true,mode:st.tunnel.mode,base:st.tunnel.publicUrl,chars:pack.length,sha256:crypto.createHash('sha256').update(pack).digest('hex'),hasBase:pack.includes(st.tunnel.publicUrl+'/windows/mcp')&&pack.includes(st.tunnel.publicUrl+'/browser/mcp'),hasPlaceholder:/\{\{[A-Z_]+\}\}/.test(pack)}));}
+   else socket.end();
+  }catch(e){try{socket.end(JSON.stringify({ok:false,error:String(e.message||e)}));}catch{}}});}).listen(PIPE);
  await main();
 }).catch(error=>{trace('startup failure: '+String(error.stack||error));dialog.showErrorBox('Arena Worker启动失败',String(error.message));app.quit();});
 app.on('window-all-closed',()=>{if(!quitting)app.quit();});

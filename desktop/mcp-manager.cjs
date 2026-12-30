@@ -8,6 +8,7 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const net = require('node:net');
+const tls = require('node:tls');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const DEFAULT_SETTINGS = {
@@ -145,7 +146,9 @@ class McpManager {
     this._switchError = '';
     this._switchQueue = Promise.resolve();
     this._tunnelGen = 0;
-    this._cfRateLimitedUntil = 0; // CF quick tunnel 429 冷却：不反复重试续限流
+    this._cfRateLimitedUntil = 0; // CF quick tunnel 429 冷却：落盘，重启不立刻重试续限流
+    this._cfCooldownFile = path.join(dataDir, 'mcp-cf-cooldown.json');
+    try { const c = JSON.parse(fs.readFileSync(this._cfCooldownFile, 'utf8')); if (Number(c.until) > Date.now()) this._cfRateLimitedUntil = Number(c.until); } catch {}
   }
   _urlMatchesMode(mode,url){
     url=String(url||'');
@@ -154,18 +157,56 @@ class McpManager {
     return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(url);
   }
   _committedUrl(){ return this._urlMatchesMode(this.settings.tunnelMode,this.publicUrl)?this.publicUrl:''; }
-  _verifyPublicHealth(url,timeoutMs=25000){
-    const deadline=Date.now()+timeoutMs;
-    const once=()=>new Promise((resolve)=>{
+  _saveCfCooldown(){ try { fs.writeFileSync(this._cfCooldownFile, JSON.stringify({ until: this._cfRateLimitedUntil || 0, at: Date.now() })); } catch {} }
+  _healthOnce(url, viaProxy){
+    return new Promise((resolve)=>{
       let done=false; const fin=v=>{if(!done){done=true;resolve(v);}};
+      const target=url.replace(/\/+$/,'')+'/health?_='+Date.now();
+      const check=(status,body)=>{ try{const a=body.indexOf('{'),b=body.lastIndexOf('}');fin(status===200&&a>=0&&b>a&&JSON.parse(body.slice(a,b+1)).ok===true);}catch{fin(false);} }; // 手动 TLS 路径响应是 chunked 编码，JSON 前后带块大小，必须抽出对象再解析
       try{
-        const req=https.get(url.replace(/\/+$/,'')+'/health?_='+Date.now(),{timeout:6000,headers:{'user-agent':'ArenaMcpSwitchVerify/1.0','cache-control':'no-cache'}},(res)=>{
-          let body=''; res.on('data',c=>body+=c); res.on('end',()=>{ try{fin(res.statusCode===200&&JSON.parse(body).ok===true);}catch{fin(false);} });
+        if(!viaProxy){
+          const req=https.get(target,{timeout:6000,headers:{'user-agent':'ArenaMcpSwitchVerify/1.0','cache-control':'no-cache'}},(res)=>{
+            let body=''; res.on('data',c=>body+=c); res.on('end',()=>check(res.statusCode,body));
+          });
+          req.on('timeout',()=>{req.destroy();fin(false);}); req.on('error',()=>fin(false));
+          return;
+        }
+        // 经本机代理出口（默认 FlClash 7890）从公网回连：Tailscale 本机 hairpin 通不等于云端能通，必须这样验
+        const u=new URL(target); const host=u.hostname; const port=Number(u.port)||443;
+        const sock=net.connect(7890,'127.0.0.1');
+        sock.setTimeout(7000,()=>{sock.destroy();fin(false);});
+        sock.on('error',()=>fin(false));
+        sock.on('connect',()=>{ sock.write('CONNECT '+host+':'+port+' HTTP/1.1\r\nHost: '+host+':'+port+'\r\n\r\n'); });
+        let buf=Buffer.alloc(0); let upgraded=false;
+        sock.on('data',(d)=>{
+          if(upgraded) return;
+          buf=Buffer.concat([buf,d]);
+          const idx=buf.indexOf('\r\n\r\n'); if(idx<0) return;
+          if(!/^HTTP\/1\.[01] 200/.test(buf.slice(0,idx).toString())){ sock.destroy(); fin(false); return; }
+          upgraded=true;
+          const secure=tls.connect({socket:sock,servername:host},()=>{
+            secure.write('GET '+u.pathname+u.search+' HTTP/1.1\r\nHost: '+u.host+'\r\nUser-Agent: ArenaMcpSwitchVerify/1.0\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n');
+          });
+          let body=''; secure.setTimeout(7000,()=>{secure.destroy();fin(false);});
+          secure.on('data',c=>body+=c);
+          secure.on('end',()=>{ const m=body.match(/^HTTP\/1\.[01] (\d+)/); const j=body.slice(body.indexOf('\r\n\r\n')+4); check(m?Number(m[1]):0,j); });
+          secure.on('error',()=>fin(false));
         });
-        req.on('timeout',()=>{req.destroy();fin(false);}); req.on('error',()=>fin(false));
       }catch{fin(false);}
     });
-    return (async()=>{ while(Date.now()<deadline){ if(await once()) return true; await sleep(1500); } return false; })();
+  }
+  async _verifyPublicHealth(url,timeoutMs=25000,mode=''){
+    const deadline=Date.now()+timeoutMs;
+    // tailscale：本机直连走 tailnet/hairpin，云端走 Funnel 公网入口，两条路不一样；代理出口通才算真通。
+    // 代理不在时退回直连（不因没代理误杀）。其余方式直连本身就经 TUN/公网，任一通即可。
+    const proxyUp = await this._portOpen(7890, 600).catch(()=>false);
+    while(Date.now()<deadline){
+      if(mode==='tailscale' && proxyUp){ if(await this._healthOnce(url,true)) return true; }
+      else if(await this._healthOnce(url,false)) return true;
+      else if(proxyUp && await this._healthOnce(url,true)) return true;
+      await sleep(1500);
+    }
+    return false;
   }
   saveSettings(patch = {}) {
     const next = { ...this.settings, ...patch };
@@ -833,7 +874,7 @@ class McpManager {
         if (mm && this.cloudflared === child) this._cfUrl = mm[0];
         // 地址出现不算通：等 Registered tunnel connection 才算隧道真建立
         if (this._cfUrl && /Registered tunnel connection/.test(this.cloudflaredLog) && this.cloudflared === child) {
-          this._cfRateLimitedUntil = 0;
+          this._cfRateLimitedUntil = 0; this._saveCfCooldown();
           if (this.settings.tunnelMode === 'cf' && !this._switchState && gen === this._tunnelGen) this.publicUrl = this._cfUrl;
           this._compOk('cloudflared');
           if (!resolved) { resolved = true; clearTimeout(timer); resolve(this._cfUrl); }
@@ -844,8 +885,8 @@ class McpManager {
       child.on('error', (err) => { this._compFail('cloudflared', err); if (!resolved) { resolved = true; clearTimeout(timer); reject(err); } });
       child.on('exit', (code) => {
         const rateLimited = /quick tunnel provisioning failed with status 429|status 429/i.test(this.cloudflaredLog || '');
-        if (rateLimited) this._cfRateLimitedUntil = Date.now() + 10 * 60 * 1000;
-        const exitMsg = rateLimited ? 'Cloudflare 临时隧道限流（HTTP 429），已进入 10 分钟冷却，不反复重试' : 'cloudflared 退出（code ' + code + '）';
+        if (rateLimited) { this._cfRateLimitedUntil = Date.now() + 30 * 60 * 1000; this._saveCfCooldown(); }
+        const exitMsg = rateLimited ? 'Cloudflare 临时隧道限流（HTTP 429），已进入 30 分钟冷却（落盘，重启不重试），不反复重试' : 'cloudflared 退出（code ' + code + '）';
         if (this.cloudflared === child) {
           this.cloudflared = null;
           const deadUrl = this._cfUrl; this._cfUrl = '';
@@ -1061,10 +1102,13 @@ class McpManager {
   }
   async setTunnelMode(mode) {
     mode = ['tailscale','server'].includes(mode) ? mode : 'cf';
-    // 串行队列：连点/快速来回切逐个原子执行，最终状态 = 最后一次点击，中间不出现混合态
+    // 连点同一方式只执行一次：重复排队会反复建隧道（CF quick tunnel 就是这样被 429 的）
+    if (this._switchQueued && this._switchQueued.mode === mode) return this._switchQueued.promise;
     const run = () => this._setTunnelMode(mode);
     const p = this._switchQueue.then(run, run);
     this._switchQueue = p.catch(() => {});
+    this._switchQueued = { mode, promise: p };
+    p.catch(()=>{}).finally(()=>{ if (this._switchQueued && this._switchQueued.promise === p) this._switchQueued = null; });
     return p;
   }
   _clearTunnelRestartTimers() {
@@ -1091,15 +1135,16 @@ class McpManager {
         let url = '';
         if (cand === 'tailscale') url = await this._guardStart('tailscale', () => this.startTailscale({ noCommit: true }));
         else if (cand === 'server') url = await this._guardStart('server', () => this.startServerRelay({ noCommit: true }));
-        else url = await this._guardStart('cloudflared', () => this.startCloudflared({ forceNew: true }));
+        else url = await this._guardStart('cloudflared', () => this.startCloudflared({ forceNew: false }));
         if (!this._urlMatchesMode(cand, url)) throw new Error('地址与方式不匹配：' + (url || '空'));
-        const healthy = await this._verifyPublicHealth(url, cand === 'cf' ? 15000 : 20000);
+        const healthy = await this._verifyPublicHealth(url, cand === 'cf' ? 15000 : 25000, cand);
         if (!healthy && cand !== 'cf') throw new Error(label(cand) + ' 地址外部 health 验证未通过：' + url);
         this.saveSettings({ tunnelMode: cand });
         this.publicUrl = url;
         this._compLog('tunnel', 'fallback committed', cand + ' ' + url);
         for (const other of ['cf', 'tailscale', 'server']) {
           if (other === cand) continue;
+          if (other === 'cf' && this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl) { this._compLog('tunnel', 'cf kept warm', this._cfUrl); continue; } // CF 保温复用，切回不重新 provisioning，避免 429
           try { await this._stopTunnelKind(other); } catch (e) { this._compLog('tunnel', 'fallback stop other failed', other + ': ' + String(e.message || e)); }
         }
         this.publicUrl = url; // 停旧隧道不许动已提交地址
@@ -1143,9 +1188,9 @@ class McpManager {
       let newUrl = '';
       if (mode === 'tailscale') newUrl = await this._guardStart('tailscale', () => this.startTailscale({ noCommit: true }));
       else if (mode === 'server') newUrl = await this._guardStart('server', () => this.startServerRelay({ noCommit: true }));
-      else newUrl = await this._guardStart('cloudflared', () => this.startCloudflared({ gen, forceNew: prev !== 'cf' || !prevUrl }));
+      else newUrl = await this._guardStart('cloudflared', () => this.startCloudflared({ gen, forceNew: false })); // 保温复用已有 quick tunnel，绝不为切换重建
       if (!this._urlMatchesMode(mode, newUrl)) throw new Error('新隧道返回地址与方式不匹配：' + (newUrl || '空'));
-      const healthy = await this._verifyPublicHealth(newUrl, mode === 'cf' ? 15000 : 20000);
+      const healthy = await this._verifyPublicHealth(newUrl, mode === 'cf' ? 15000 : 25000, mode);
       if (!healthy && mode !== 'cf') throw new Error(label(mode) + ' 地址外部 health 验证未通过：' + newUrl);
       if (!healthy) this._compLog('tunnel', 'public health probe inconclusive (tunnel registered, local gateway ok)', newUrl);
       if (gen !== this._tunnelGen) throw new Error('切换已被更新的操作取代');
@@ -1155,7 +1200,9 @@ class McpManager {
       this._switchState = null;
       this._compLog('tunnel', 'atomic switch committed', mode + ' ' + newUrl);
       // 3) 提交后再停旧隧道（停失败只记日志，不影响已提交的一致状态）
-      if (prev !== mode) {
+      if (prev !== mode && prev === 'cf' && this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl) {
+        this._compLog('tunnel', 'cf kept warm', this._cfUrl); // 切走不杀 CF，切回直接复用同一地址，不触发 provisioning 限流
+      } else if (prev !== mode) {
         try { await this._stopTunnelKind(prev); }
         catch (e) { this._compLog('tunnel', 'stop old tunnel after commit failed', String(e.message || e)); }
         // 停旧隧道不许动已提交地址
@@ -1179,7 +1226,7 @@ class McpManager {
         if (fb.errors.length) msg += '；自动回退也失败：' + fb.errors.join(' | ');
       } else {
         this._switchState = null;
-        if (prev !== mode) {
+        if (prev !== mode && mode !== 'cf') {
           try { await this._stopTunnelKind(mode); } catch {}
         }
       }
@@ -1345,7 +1392,7 @@ class McpManager {
         ready: this.browserReady, mode: this.settings.browserMode, extReady: this.extReady === true, extInfo: this.extInfo, extBrowser: this.extBrowser || null,
         port: this.settings.gatewayPort, state: this._comp.browser.state, error: this.extReady ? '' : this._comp.browser.error,
       },
-      tunnel: { running: tunnelRunning, publicUrl: committedUrl, mode: this.settings.tunnelMode, switching: this._switchState ? { ...this._switchState } : null, state: this._switchState ? 'switching' : (this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.state : this.settings.tunnelMode === 'server' ? this._comp.server.state : this._comp.cloudflared.state), error: this._switchError || (this.settings.tunnelMode === 'tailscale' ? (this._comp.tailscale.error || this.tsInfo.error || '') : this.settings.tunnelMode === 'server' ? this._comp.server.error : this._comp.cloudflared.error), fails: this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.fails : this.settings.tunnelMode === 'server' ? this._comp.server.fails : this._comp.cloudflared.fails, tailscale: { ...this.tsInfo }, server: { url: this.settings.serverUrl || '', hasKey: !!this.serverKey, connected: !!this.relayConnected } },
+      tunnel: { running: tunnelRunning, publicUrl: committedUrl, mode: this.settings.tunnelMode, switching: this._switchState ? { ...this._switchState } : null, state: this._switchState ? 'switching' : (this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.state : this.settings.tunnelMode === 'server' ? this._comp.server.state : this._comp.cloudflared.state), error: this._switchError || (this.settings.tunnelMode === 'tailscale' ? (this._comp.tailscale.error || this.tsInfo.error || '') : this.settings.tunnelMode === 'server' ? this._comp.server.error : this._comp.cloudflared.error), fails: this.settings.tunnelMode === 'tailscale' ? this._comp.tailscale.fails : this.settings.tunnelMode === 'server' ? this._comp.server.fails : this._comp.cloudflared.fails, tailscale: { ...this.tsInfo }, server: { url: this.settings.serverUrl || '', hasKey: !!this.serverKey, connected: !!this.relayConnected }, cfWarmUrl: (this.cloudflared && this.cloudflared.exitCode === null) ? (this._cfUrl || '') : '', cfRateLimitedUntil: this._cfRateLimitedUntil || 0 },
       publicUrl: committedUrl,
       auth: {
         duration: this.settings.authDuration, durationLabel: DURATION_LABEL[this.settings.authDuration],
