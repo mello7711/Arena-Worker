@@ -1996,19 +1996,16 @@ function setAutostart(on){try{const cp=require('node:child_process');const key='
 function trayMenuTemplate(){
   let st={};try{st=mcpManager.status();}catch{}
   const ready=!!st.ready, running=!!st.running, starting=!!st.starting;
-  const tun=st.tunnel||{};
   return [
-    {label:'显示主界面',click:()=>showMainWindow()},
-    {label:'隐藏到托盘',click:()=>{try{if(win&&!win.isDestroyed())win.hide();}catch{}}},
+    {label:'打开 Arena Worker',click:()=>showMainWindow()},
     {type:'separator'},
-    {label:'本地 MCP：'+(ready?'已就绪':(starting?'启动中…':'未就绪'))+(tun.running?' · 隧道在线':''),enabled:false},
-    {label:'启动本地 MCP',enabled:!running&&!starting,click:()=>{mcpManager.startAll().catch(e=>trace('tray startAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}},
-    {label:'停止本地 MCP',enabled:running,click:()=>{mcpManager.stopAll().catch(e=>trace('tray stopAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}},
+    {label:ready?'本地 MCP 已就绪':(starting?'本地 MCP 启动中…':'本地 MCP 未运行'),enabled:false},
+    running
+      ? {label:'停止本地 MCP',click:()=>{mcpManager.stopAll().catch(e=>trace('tray stopAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}}
+      : {label:'启动本地 MCP',enabled:!starting,click:()=>{mcpManager.startAll().catch(e=>trace('tray startAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}},
     {type:'separator'},
-    {label:'关闭窗口时最小化到托盘',type:'checkbox',checked:settings.closeToTray!==false,click:(it)=>{settings.closeToTray=!!it.checked;saveSettings();rebuildTrayMenu();}},
-    {label:'开机自启（最小化到托盘）',type:'checkbox',checked:autostartEnabled(),click:(it)=>{if(!setAutostart(!!it.checked))rebuildTrayMenu();}},
-    {type:'separator'},
-    {label:'退出 Arena Worker',click:()=>{app.quit();}},
+    {label:'开机自启',type:'checkbox',checked:autostartEnabled(),click:(it)=>{if(!setAutostart(!!it.checked))rebuildTrayMenu();}},
+    {label:'退出',click:()=>{app.quit();}},
   ];
 }
 function rebuildTrayMenu(){try{if(tray)tray.setContextMenu(require('electron').Menu.buildFromTemplate(trayMenuTemplate()));}catch(e){trace('tray menu failed: '+String(e.message||e));}}
