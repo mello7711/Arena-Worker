@@ -289,6 +289,8 @@ function pageKernel(sel, act, txt, key, opt) {
     if (act === "scroll") {
       const px = Number(txt) || 600;
       if (!sel || sel === "window" || sel === "page") {
+        // 光标手势已认领 px 并在页面里平滑滚动 → 不再瞬移
+        if (window.__arenaScrollClaim === px) { window.__arenaScrollClaim = 0; return R(true, { scrollY: Math.round(window.scrollY), scrollH: document.body ? document.body.scrollHeight : 0, note: "smooth-scroll-by-cursor-gesture" }); }
         const y0 = window.scrollY;
         window.scrollBy(0, px);
         if (Math.abs(window.scrollY - y0) < 1) {
@@ -304,7 +306,7 @@ function pageKernel(sel, act, txt, key, opt) {
       }
       const hit = findAll(sel);
       if (!hit.length) return R(false, { error: "找不到元素: " + sel });
-      hit[0].scrollIntoView({ block: "center" });
+      hit[0].scrollIntoView({ block: "center", behavior: "smooth" });
       return R(true, { scrollY: Math.round(window.scrollY), matched: label(hit[0]) });
     }
 
@@ -462,7 +464,7 @@ async function cursorCall(tabId, method, selector, label) {
 }
 
 function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
-_arenaBgRevCheck(3);
+_arenaBgRevCheck(4);
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();

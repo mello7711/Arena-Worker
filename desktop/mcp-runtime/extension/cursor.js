@@ -15,6 +15,8 @@
 
   let host = null, arrowEl = null, ringEl = null, svgLayer = null;
   let last = { x: innerWidth / 2, y: innerHeight / 2 };
+  let visual = { x: last.x, y: last.y };   // 当前视觉位置：被打断时从这里续走，不瞬跳
+  let moving = false;                      // 手势进行中，seed 不得打断
   let moveRaf = null;
   let actionVersion = 0;
   function after(ms, fn) {
@@ -97,7 +99,7 @@
   }
   function moveTo(x, y) {
     ensure();
-    const from = { ...last };
+    const from = { ...visual };
     const to = { x, y };
     const pts = _humanPath(from, to);
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
@@ -105,7 +107,7 @@
     arrowEl.style.transition = "none";
     arrowEl.style.opacity = "1";
     const version = actionVersion;
-    const apply = (px, py) => { arrowEl.style.transform = "translate(" + px + "px, " + py + "px)"; };
+    const apply = (px, py) => { arrowEl.style.transform = "translate(" + px + "px, " + py + "px)"; visual = { x: px, y: py }; };
     const frame = (k) => {
       if (version !== actionVersion) return;
       const t = Math.min(1, (k * 16) / dur);
@@ -115,7 +117,7 @@
       const p = pts[i], q = pts[Math.min(pts.length - 1, i + 1)];
       apply(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f);
       if (t < 1) setTimeout(() => frame(k + 1), 16);
-      else apply(to.x, to.y);
+      else { apply(to.x, to.y); moving = false; }
     };
     frame(0);
     last = { x, y };
@@ -150,14 +152,70 @@
     // 滚动时的手指滑动：正数向下滚动，光标从下往上划；负数相反
     swipe(el, lb) {
       actionVersion++;
-      const dy = Number(lb) || 600;
-      const x = innerWidth / 2;
-      const y1 = dy > 0 ? innerHeight * 0.72 : innerHeight * 0.28;
-      const y2 = dy > 0 ? innerHeight * 0.28 : innerHeight * 0.72;
-      const t1 = Math.max(160, Math.min(480, 160 + Math.hypot(x - last.x, y1 - last.y) * 0.35));
-      moveTo(x, y1);
-      after(t1, () => moveTo(x, y2));
-      return { x, y: y2 };
+      ensure();
+      const px = Math.max(-3000, Math.min(3000, Number(lb) || 600));
+      const dir = px > 0 ? 1 : -1;
+      const doc = document.documentElement;
+      const scrollable = (doc && doc.scrollHeight > innerHeight + 2) || (window.scrollY || 0) > 0;
+      const x = Math.round(innerWidth * (0.5 + (Math.random() * 0.16 - 0.08)));
+      const yA = innerHeight * (dir > 0 ? 0.72 : 0.28);
+      const yB = innerHeight * (dir > 0 ? 0.28 : 0.72);
+      // 认领滚动：pageKernel 看到 __arenaScrollClaim 就不再瞬移 scrollBy，页面跟随手指
+      if (scrollable) { try { window.__arenaScrollClaim = px; } catch (e) {} }
+      const version = actionVersion;
+      moving = true;
+      moveTo(x, yA);   // 接近段：随机弧线滑到起手位
+      const d0 = Math.hypot(x - visual.x, yA - visual.y);
+      const drift = 14 + Math.random() * 6;   // 惯性段手指前移量
+      after(Math.max(160, Math.min(480, 160 + d0 * 0.35)) + 20, () => {
+        if (version !== actionVersion) return;
+        moving = true;
+        const dragTotal = px * 0.82, momTotal = px * 0.18;
+        const dragDur = Math.max(420, Math.min(950, 300 + Math.abs(px) * 0.55));
+        const pts = _humanPath({ ...visual }, { x, y: yB });   // 拖拽段手指随机弧线
+        const ease = (t) => 1 - Math.pow(1 - t, 2.4);
+        let prevS = 0;
+        const step = (k) => {
+          if (version !== actionVersion) return;
+          const t = Math.min(1, (k * 16) / dragDur);
+          const s = ease(t);
+          const dl = (s - prevS) * dragTotal; prevS = s;
+          if (dl) { try { window.scrollBy(0, dl); } catch (e) {} }
+          const idx = s * (pts.length - 1), i = Math.floor(idx), f = idx - i;
+          const p = pts[i], q = pts[Math.min(pts.length - 1, i + 1)];
+          const gx = p.x + (q.x - p.x) * f, gy = p.y + (q.y - p.y) * f;
+          arrowEl.style.transform = "translate(" + gx + "px, " + gy + "px)";
+          visual = { x: gx, y: gy };
+          if (t < 1) { setTimeout(() => step(k + 1), 16); return; }
+          let mPrev = 0; const mDur = 260 + Math.random() * 120;
+          const mStep = (j) => {
+            if (version !== actionVersion) return;
+            const u = Math.min(1, (j * 16) / mDur);
+            const e2 = 1 - Math.pow(1 - u, 2.2);
+            const dm = e2 * momTotal - mPrev; mPrev = e2 * momTotal;
+            if (dm) { try { window.scrollBy(0, dm); } catch (e) {} }
+            const fy = yB - dir * e2 * drift;
+            arrowEl.style.transform = "translate(" + gx + "px, " + fy + "px)";
+            visual = { x: gx, y: fy };
+            if (u < 1) { setTimeout(() => mStep(j + 1), 16); return; }
+            last = { x, y: fy };
+            let bPrev = 0;
+            const bStep = (h) => {
+              if (version !== actionVersion) return;
+              const w = Math.min(1, (h * 16) / 160);
+              const bs = Math.sin(w * Math.PI) * (-dir) * 9;
+              const db = bs - bPrev; bPrev = bs;
+              if (db) { try { window.scrollBy(0, db); } catch (e) {} }
+              if (w < 1) { setTimeout(() => bStep(h + 1), 16); return; }
+              moving = false;
+            };
+            bStep(0);
+          };
+          mStep(0);
+        };
+        step(0);
+      });
+      return { x, y: yB };
     },
     point(el) { actionVersion++; const c = center(el); moveTo(c.x, c.y); return c; },
     click(el) {
@@ -174,7 +232,7 @@
     },
     type(el) { actionVersion++; const c = center(el); const t = Math.max(160, Math.min(480, 160 + Math.hypot(c.x - last.x, c.y - last.y) * 0.35)); moveTo(c.x, c.y); after(t, () => ripple(c.x, c.y, GREEN)); return c; },
     peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
-    seed(x, y) { ensure(); last = { x: Number(x) || last.x, y: Number(y) || last.y }; arrowEl.style.transition = "none"; arrowEl.style.transform = "translate(" + last.x + "px, " + last.y + "px)"; arrowEl.style.opacity = "1"; },
+    seed(x, y) { ensure(); if (moving) return; last = { x: Number(x) || last.x, y: Number(y) || last.y }; visual = { x: last.x, y: last.y }; arrowEl.style.transition = "none"; arrowEl.style.transform = "translate(" + last.x + "px, " + last.y + "px)"; arrowEl.style.opacity = "1"; },
     status() {},
     hide() {},
     idle() {}
