@@ -30,7 +30,7 @@ $DesktopFiles = @(
   'guide.html','ai-cursor.py','app.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
   'control-box.html','control-glow.html','control-session.cjs','controls-preload.cjs','controls.html',
   'divider-preload.cjs','divider.html',
-  'mail.mjs','main.cjs','mcp-manager.cjs','windows-control-visual.py','package.json',
+  'mail.mjs','main.cjs','mcp-manager.cjs','windows-control-visual.py','windows-mcp-service.cjs','package.json',
   'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs',
   'relay-agents.cjs','renderer.js','shell.css','shell.html','sidebar-preload.cjs',
   'sidebar.html','toast-preload.cjs','toast.html','windowdots-preload.cjs',

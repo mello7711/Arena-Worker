@@ -405,6 +405,7 @@ class McpManager {
     this.settingsFile = path.join(dataDir, 'mcp-settings.json');
     this.auditFile = path.join(dataDir, 'mcp-audit.jsonl');
     this.coldstartTemplateFile = path.join(dataDir, 'coldstart-template.txt');
+    this.dataDir = dataDir;
     mkdirp(this.logDir);
     const _injectedLog = log || null;
     this.log = (msg) => { try { fs.appendFileSync(path.join(this.logDir, 'manager.log'), new Date().toISOString() + ' ' + msg + '\n'); } catch {} if (_injectedLog) { try { _injectedLog(msg); } catch {} } };
@@ -413,7 +414,8 @@ class McpManager {
     // 旧设置里的服务器中转/桥端口字段直接丢弃，公网只走 CF
     delete this.settings.mode; delete this.settings.serverBaseUrl; delete this.settings.bridgePort;
     this.saveSettings({});
-    this.internalToken = 'mcp_' + crypto.randomBytes(18).toString('hex'); // 仅网关->Windows-MCP 内部用
+    this.internalTokenFile = path.join(dataDir, 'mcp-internal.key');
+    this.internalToken = this._loadInternalToken(); // 仅网关->Windows-MCP 内部用；落盘复用，独立常驻服务在 App 重启后仍用同一 key
     this.tokenFile = path.join(dataDir, 'mcp-token.json'); // 单 token 复用：全工作台只有一个
     this.tokenState = this._loadTokenState(); // {token, exp, updatedAt}，exp=0 为永久
     this.audit = [];
@@ -585,6 +587,22 @@ class McpManager {
     fs.renameSync(tmp, this.tokenFile);
     try { fs.chmodSync(this.tokenFile, 0o600); } catch {}
     try { execFile('icacls', [this.tokenFile, '/inheritance:r', '/grant:r', (process.env.USERNAME || '') + ':F'], () => {}); } catch {}
+  }
+  // 网关 -> Windows-MCP 的内部 key：落盘复用（独立常驻服务跨 App 重启保持同一 key）
+  _loadInternalToken() {
+    try {
+      const s = fs.readFileSync(this.internalTokenFile, 'utf8').trim();
+      if (/^mcp_[0-9a-f]{36}$/.test(s)) return s;
+    } catch {}
+    const tok = 'mcp_' + crypto.randomBytes(18).toString('hex');
+    try {
+      const tmp = this.internalTokenFile + '.tmp';
+      fs.writeFileSync(tmp, tok, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, this.internalTokenFile);
+      try { fs.chmodSync(this.internalTokenFile, 0o600); } catch {}
+      try { execFile('icacls', [this.internalTokenFile, '/inheritance:r', '/grant:r', (process.env.USERNAME || '') + ':F'], () => {}); } catch {}
+    } catch {}
+    return tok;
   }
   _retimeToken() {
     if (!this.tokenState) return;
@@ -1270,6 +1288,16 @@ class McpManager {
           await this._killChild('windows');
           this._scheduleRestart('windows');
         }
+      } else if (this._windowsStandaloneEnabled() && !this._compStarting.windows) {
+        // 独立常驻：不跟踪子进程，用端口探活；挂了由 supervisor 1.5s 复活，这里兜底重新 ensure
+        if (await this._portOpen(this.settings.windowsPort, 800)) {
+          this._comp.windows.streak = 0;
+          if (!this.windowsReady) { this.windowsReady = true; this._compOk('windows'); }
+        } else if (++this._comp.windows.streak >= 2) {
+          if (this.windowsReady) this._compFail('windows', new Error('standalone windows-mcp probe failed x2, re-ensuring'));
+          this.windowsReady = false;
+          this._scheduleRestart('windows');
+        }
       } else if (!this._compStarting.windows) this._scheduleRestart('windows');
       // 公网隧道按当前方式看护（切换中不插手，避免把旧/新隧道互相杀掉）
       if (this._switchState) { /* switching: watchdog stands by */ }
@@ -1374,6 +1402,139 @@ class McpManager {
     } catch(e){ this._compLog('windows','click patch failed',String(e.message||e)); }
     return patched;
   }
+  // ---- Windows-MCP 独立常驻服务 ----
+  // 由登录计划任务（或 detached 守护进程）拉起并看护 uv 里的 windows-mcp；App 启动只发现并复用，
+  // App 退出不杀它；管理器的 health 探测/自动拉起仍作为 fallback。
+  _windowsStandaloneEnabled() { return process.env.ARENA_WINDOWS_MCP_STANDALONE !== '0'; }
+  _rootDir() { return path.dirname(path.dirname(this.runtimeDir)); }
+  _windowsServiceConfigPath() { return path.join(this.dataDir, 'windows-mcp-service.json'); }
+  _windowsServicePidFile() { return path.join(this.dataDir, 'windows-mcp-service.pid'); }
+  _windowsServiceNode() {
+    const cands = [process.env.ARENA_NODE_PATH, path.join(this._rootDir(), 'runtime', 'node.exe'), path.join('C:/Program Files/nodejs', 'node.exe')];
+    for (const c of cands) { try { if (c && fs.existsSync(c)) return c; } catch {} }
+    return '';
+  }
+  _windowsTaskName() {
+    const h = crypto.createHash('sha256').update(String(this._rootDir()).toLowerCase()).digest('hex').slice(0, 8);
+    return 'ArenaWorker-WindowsMCP-' + h;
+  }
+  _windowsServiceConfig() {
+    const uv = path.join(this.runtimeDir, 'uv', 'uv.exe');
+    const args = ['tool', 'run', 'windows-mcp', 'serve', '--transport', 'streamable-http', '--host', '127.0.0.1',
+      '--port', String(this.settings.windowsPort), '--auth-key', this.internalToken, '--language', 'zh-CN', '--stateless-http', '--control', '--control-idle-timeout', '2'];
+    const cfg = {
+      version: 1, port: Number(this.settings.windowsPort), runtimeDir: this.runtimeDir, uv, args,
+      logFile: this._logFile('windows-mcp.log'), pidFile: this._windowsServicePidFile(), taskName: this._windowsTaskName(),
+    };
+    cfg.sig = crypto.createHash('sha256').update(JSON.stringify({ port: cfg.port, runtimeDir: cfg.runtimeDir, uv, args })).digest('hex').slice(0, 16);
+    return cfg;
+  }
+  _windowsServicePid() {
+    try { const j = JSON.parse(fs.readFileSync(this._windowsServicePidFile(), 'utf8')); return j && Number(j.supervisor) ? j : null; } catch { return null; }
+  }
+  _pidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
+  }
+  _killPidTree(pid) {
+    return new Promise((resolve) => {
+      try { execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve()); setTimeout(resolve, 4000); } catch { resolve(); }
+    });
+  }
+  async _discoverWindowsService() {
+    if (!(await this._portOpen(this.settings.windowsPort, 600))) return false;
+    try { await this._windowsControl(false); this._compLog('windows', 'discovered running windows-mcp, reusing it'); return true; }
+    catch (e) { this._compLog('windows', 'port open but probe failed', String((e && e.message) || e)); return false; }
+  }
+  _windowsRunKeyName() { return 'ArenaWorkerWindowsMCP-' + crypto.createHash('sha256').update(String(this._rootDir()).toLowerCase()).digest('hex').slice(0, 8); }
+  _windowsRunCommand(nodeExe) {
+    // 用 powershell 隐藏启动 node（node.exe 是控制台程序，直接写 Run 会弹黑窗）
+    const script = path.join(__dirname, 'windows-mcp-service.cjs');
+    const cfgPath = this._windowsServiceConfigPath();
+    return 'powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath \'' + nodeExe + '\' -ArgumentList \'"' + script + '"\',\'"' + cfgPath + '"\'' + '"';
+  }
+  _installWindowsLogonFallback(nodeExe) {
+    // 无管理员权限注册计划任务时，退回当前用户启动项（HKCU Run）：登录后隐藏启动 supervisor
+    const name = this._windowsRunKeyName();
+    const cmd = this._windowsRunCommand(nodeExe);
+    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+    const ps = "$ErrorActionPreference='Stop'; New-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name " + q(name) + ' -Value ' + q(cmd) + ' -PropertyType String -Force | Out-Null';
+    return new Promise((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 12000 }, (err) => err ? reject(new Error(String(err.message || err).slice(0, 300))) : resolve());
+    });
+  }
+  _registerWindowsTask(cfg, nodeExe) {
+    const script = path.join(__dirname, 'windows-mcp-service.cjs');
+    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+    const arg = '"' + script + '" "' + this._windowsServiceConfigPath() + '"';
+    const ps = [
+      "$ErrorActionPreference='Stop'",
+      '$a=New-ScheduledTaskAction -Execute ' + q(nodeExe) + ' -Argument ' + q(arg),
+      '$t=New-ScheduledTaskTrigger -AtLogOn',
+      '$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Hidden -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)',
+      'Register-ScheduledTask -TaskName ' + q(cfg.taskName) + ' -Action $a -Trigger $t -Settings $s -Force | Out-Null',
+    ].join('; ');
+    return new Promise((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 25000 }, (err) => err ? reject(new Error(String(err.message || err).slice(0, 300))) : resolve());
+    });
+  }
+  _startWindowsTask(name) {
+    const q = "'" + String(name).replace(/'/g, "''") + "'";
+    return new Promise((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Start-ScheduledTask -TaskName ' + q], { windowsHide: true, timeout: 15000 }, (err) => err ? reject(new Error(String(err.message || err).slice(0, 300))) : resolve());
+    });
+  }
+  _spawnWindowsSupervisor(cfgPath, nodeExe) {
+    const script = path.join(__dirname, 'windows-mcp-service.cjs');
+    const child = spawn(nodeExe, [script, cfgPath], { cwd: this.runtimeDir, env: { ...process.env }, detached: true, stdio: 'ignore', windowsHide: true });
+    try { child.unref(); } catch {}
+    this._compLog('windows', 'supervisor spawned detached', 'pid=' + child.pid);
+    return child.pid;
+  }
+  async _ensureWindowsService() {
+    const cfg = this._windowsServiceConfig();
+    const cfgPath = this._windowsServiceConfigPath();
+    const nodeExe = this._windowsServiceNode();
+    if (!nodeExe) throw new Error('找不到 Node 运行时（runtime/node.exe），无法启动独立 windows-mcp 服务');
+    if (!fs.existsSync(cfg.uv)) throw new Error('缺少 uv.exe：' + cfg.uv);
+    let prev = null; try { prev = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch {}
+    if (prev && prev.sig !== cfg.sig) {
+      // 端口/key/路径变了：结束旧 supervisor 树（子进程一起），让它按新配置重新拉起
+      const old = this._windowsServicePid();
+      if (old && this._pidAlive(old.supervisor)) { this._compLog('windows', 'service config changed, stopping old supervisor', String(old.supervisor)); await this._killPidTree(old.supervisor); }
+      try { fs.rmSync(this._windowsServicePidFile(), { force: true }); } catch {}
+    }
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
+    const live = this._windowsServicePid();
+    if (!(live && this._pidAlive(live.supervisor))) {
+      let startedByTask = false, taskOk = false;
+      try { await this._registerWindowsTask(cfg, nodeExe); taskOk = true; } catch (e) { this._compLog('windows', 'scheduled task register failed (will use detached supervisor)', String((e && e.message) || e).slice(0, 200)); }
+      if (taskOk && await this._taskRegistered(cfg.taskName)) {
+        try { await this._startWindowsTask(cfg.taskName); startedByTask = true; } catch (e) { this._compLog('windows', 'task start failed', String((e && e.message) || e).slice(0, 160)); }
+        if (startedByTask) await sleep(1500);
+      }
+      if (!taskOk) {
+        try { await this._installWindowsLogonFallback(nodeExe); this._compLog('windows', 'installed HKCU Run logon fallback'); }
+        catch (e) { this._compLog('windows', 'logon fallback install failed', String((e && e.message) || e).slice(0, 200)); }
+      }
+      const after = this._windowsServicePid();
+      if (!(startedByTask && after && this._pidAlive(after.supervisor))) this._spawnWindowsSupervisor(cfgPath, nodeExe);
+    }
+    const end = Date.now() + 300000;
+    while (Date.now() < end) {
+      if (this._stopping) throw new Error('已停止');
+      if (await this._discoverWindowsService()) return true;
+      await sleep(1000);
+    }
+    throw new Error('独立 windows-mcp 服务 300 秒内未就绪（见 ' + cfg.logFile + '）');
+  }
+  _taskRegistered(name) {
+    const q = "'" + String(name).replace(/'/g, "''") + "'";
+    return new Promise((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'if (Get-ScheduledTask -TaskName ' + q + ' -ErrorAction SilentlyContinue) { "yes" }'], { windowsHide: true, timeout: 12000 }, (err, stdout) => resolve(!err && String(stdout || '').trim() === 'yes'));
+    });
+  }
+  _keepWindowsOnStop(opts = {}) { return opts.stopWindowsService !== true && this._windowsStandaloneEnabled(); }
   async startWindowsMcp() {
     if (this.windows && this.windows.exitCode === null) {
       try {
@@ -1382,6 +1543,18 @@ class McpManager {
       } catch (e) {
         this._compLog('windows', 'existing child unhealthy, killing it', String(e.message || e));
         await this._killChild('windows');
+      }
+    }
+    // 先发现并复用已经在跑的 windows-mcp（独立常驻服务，或上次 App 留下的）
+    if (await this._discoverWindowsService()) { this.windowsReady = true; this._compOk('windows'); return; }
+    if (this._windowsStandaloneEnabled()) {
+      try {
+        await this._ensureWindowsService();
+        this.windowsReady = true; this._compOk('windows');
+        this._compLog('windows', 'standalone service ready');
+        return;
+      } catch (e) {
+        this._compLog('windows', 'standalone service unavailable, fallback to direct spawn', String((e && e.message) || e).slice(0, 200));
       }
     }
     const uv = path.join(this.runtimeDir, 'uv', 'uv.exe');
@@ -1931,10 +2104,11 @@ class McpManager {
     for (const k of Object.keys(this._comp)) { this._comp[k].state = 'stopped'; this._comp[k].streak = 0; }
     this.log('stopAll: stopping all components' + (opts.closeGateway ? ' + gateway' : ''));
     if (this._restartTimers) { for (const k of Object.keys(this._restartTimers)) { clearTimeout(this._restartTimers[k]); this._restartTimers[k] = null; } }
-    await this._killStale('windows'); // 先杀 windows-mcp/python 后代（保留 uv 根）
-    await Promise.all([this._killChild('cloudflared'), this._killChild('windows'), this.stopTailscale().catch(() => {}), this.stopServerRelay().catch(() => {})]);
-    await Promise.all([this._killStale('cloudflared'), this._killStale('windows')]);
-    if (await this._portOpen(this.settings.windowsPort, 800)) {
+    const keepWindows = this._keepWindowsOnStop(opts); // 独立常驻的 windows-mcp 不随 App 退出而杀
+    if (!keepWindows) await this._killStale('windows'); // 先杀 windows-mcp/python 后代（保留 uv 根）
+    await Promise.all([this._killChild('cloudflared'), keepWindows ? Promise.resolve() : this._killChild('windows'), this.stopTailscale().catch(() => {}), this.stopServerRelay().catch(() => {})]);
+    await Promise.all([this._killStale('cloudflared'), keepWindows ? Promise.resolve() : this._killStale('windows')]);
+    if (!keepWindows && await this._portOpen(this.settings.windowsPort, 800)) {
       this.log('stopAll: windows port still occupied, second cleanup pass');
       await this._killStale('windows');
     }
