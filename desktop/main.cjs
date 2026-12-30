@@ -3,6 +3,7 @@ const fs=require('node:fs');const path=require('node:path');const crypto=require
 const httpmod=require('node:http');
 const net=require('node:net');const {execFile}=require('node:child_process');const {parseNodes,chooseNode,isInfoNode}=require('./proxy-pool.cjs');const {ProxyRuntime}=require('./proxy-runtime.cjs');const {McpManager}=require('./mcp-manager.cjs');
 const {listRelayAgents,buildRelayPack}=require('./relay-agents.cjs');
+const {createRotatingLog}=require('./rotating-log.cjs');
 const ROOT=path.resolve(__dirname,'..'),DATA=path.join(ROOT,'.arena-gui');
 const HOME=path.dirname(ROOT),TUNNEL_DIR=path.join(HOME,'隧道与MCP'),EXAM_DIR=path.join(ROOT,'鹈鹕测试');
 // 2026-11-04 修正：上一版曾指向 HOME（工作台根目录），但 txt 一直在 隧道与MCP 里，导致按钮报「未找到打通教程」
@@ -41,7 +42,8 @@ function startWorkspaceServer(){
 }
 
 fs.mkdirSync(DATA,{recursive:true});
-function trace(message){fs.appendFileSync(path.join(DATA,'desktop-shell.log'),new Date().toISOString()+' '+message+'\n');}
+const appLog=createRotatingLog(path.join(DATA,'logs','app.log'),{maxBytes:5*1024*1024,maxFiles:5});
+function trace(message){appLog(new Date().toISOString()+' '+message);}
 trace('process started');
 const mcpManager=new McpManager({dataDir:DATA,runtimeDir:path.join(__dirname,'mcp-runtime'),log:m=>trace('mcp: '+m)});
 
@@ -97,6 +99,7 @@ app.setPath('userData',path.join(DATA,'desktop-profile'));
 app.commandLine.appendSwitch('remote-debugging-address','127.0.0.1');
 app.commandLine.appendSwitch('remote-debugging-port',CDP_PORT);
 app.commandLine.appendSwitch('lang','zh-CN');
+app.commandLine.appendSwitch('enable-logging');
 if(!app.requestSingleInstanceLock()){app.quit();return;}
 // 右键菜单：复制/粘贴（内嵌网页、侧栏、输入框通用，2026-12-28 用户要求）
 try{

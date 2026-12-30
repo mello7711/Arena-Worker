@@ -12,6 +12,7 @@ const tls = require('node:tls');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { ControlSession } = require('./control-session.cjs');
+const { createRotatingLog } = require('./rotating-log.cjs');
 const BROWSER_BRIDGE_VERSION = 18;
 const DEFAULT_SETTINGS = {
   gatewayPort: 18800,
@@ -407,8 +408,13 @@ class McpManager {
     this.coldstartTemplateFile = path.join(dataDir, 'coldstart-template.txt');
     this.dataDir = dataDir;
     mkdirp(this.logDir);
+    const managerLog = createRotatingLog(path.join(this.logDir, 'manager.log'), { maxBytes: 5 * 1024 * 1024, maxFiles: 5 });
     const _injectedLog = log || null;
-    this.log = (msg) => { try { fs.appendFileSync(path.join(this.logDir, 'manager.log'), new Date().toISOString() + ' ' + msg + '\n'); } catch {} if (_injectedLog) { try { _injectedLog(msg); } catch {} } };
+    this.log = (msg) => {
+      try { managerLog(new Date().toISOString() + ' ' + msg); } catch {}
+      if (_injectedLog) { try { _injectedLog(msg); } catch {} }
+    };
+    this.gatewayLog = createRotatingLog(path.join(dataDir, 'logs', 'gateway.log'), { maxBytes: 5 * 1024 * 1024, maxFiles: 5 });
     this.settings = { ...DEFAULT_SETTINGS };
     try { Object.assign(this.settings, JSON.parse(fs.readFileSync(this.settingsFile, 'utf8'))); } catch {}
     // 旧设置里的服务器中转/桥端口字段直接丢弃，公网只走 CF
@@ -1040,6 +1046,7 @@ class McpManager {
     this.browserReady = true;
     this._compOk('gateway');
     this._compLog('gateway', 'listening', '127.0.0.1:' + port);
+    this.gatewayLog(new Date().toISOString() + ' gateway listening 127.0.0.1:' + port);
   }
   _sendSse(res, obj, extraHeaders = {}) {
     const payload = 'event: message\ndata: ' + JSON.stringify(obj) + '\n\n';
@@ -1060,6 +1067,13 @@ class McpManager {
       if (finishControl) this.controlSession.release('client-disconnected', true).catch(error => this.log('control release failed: ' + error.message));
     };
     res.once('close', onDisconnect);
+    const gwStart = Date.now();
+    res.once('finish', () => {
+      try {
+        const tool = res.__gwTool ? ' tool=' + res.__gwTool : '';
+        this.gatewayLog(new Date().toISOString() + ' ' + (req.method || '?') + ' ' + String(req.url || '') + ' -> ' + res.statusCode + tool + ' ' + (Date.now() - gwStart) + 'ms');
+      } catch {}
+    });
     try {
       const u = new URL(req.url || '/', 'http://127.0.0.1');
       if (u.pathname === '/health') {
@@ -1091,6 +1105,7 @@ class McpManager {
       requestId = body.id ?? null;
       const isToolCall = body.method === 'tools/call';
       const toolName = isToolCall && body.params ? body.params.name : null;
+      if (toolName) res.__gwTool = String(toolName).slice(0, 80);
       const toolArgs = isToolCall && body.params ? body.params.arguments : null;
       if (isToolCall) {
         const verdict = await this._authorizeTool(rec, toolName, toolArgs);
