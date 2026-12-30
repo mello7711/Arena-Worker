@@ -30,7 +30,7 @@ const DANGEROUS_TOOLS = new Set(['PowerShell', 'Registry', 'browser_evaluate', '
 const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久', session: '本次运行', '24h': '1 天' };
 const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0, session: 0, '24h': 86400e3 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
-function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || (typeof n==='string' && n.startsWith('browser_')); }
+function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n); } // browser tools: no capsule/glow; approval capsule still applies
 const BROWSER_TOOLS = [
   { name: 'browser_status', description: '查看浏览器扩展连接状态', inputSchema: { type: 'object', properties: {} } },
   { name: 'browser_tabs', description: '列出/新建/关闭/分组我真实浏览器里的标签页。action: list | new | close | group。new 新开标签并自动加入 Arena 标签组，incognito:true 开无痕窗口（需在 Chrome 扩展设置开启「在无痕模式下启用」，未开启返回明确错误）；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
