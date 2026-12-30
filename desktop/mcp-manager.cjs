@@ -401,10 +401,10 @@ class McpManager {
           this.extSocket = socket; this.extReady = true; this.extInfo = msg.agent || 'browser'; this.extBrowser = (msg.browser === 'edge' || msg.browser === 'chrome') ? msg.browser : (socket._arenaBrowser || null);
           for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展重连，请求已取消')); }
           this._extPending.clear();
-          if(msg.v!==4 && !this.extVersionChecked){
+          if(msg.v!==5 && !this.extVersionChecked){
             this.extVersionChecked=true;
             this._sendExt('version').then(v=>{
-              if(this.extSocket===socket&&String(v)!=='4')return this._sendExt('reload');
+              if(this.extSocket===socket&&String(v)!=='5')return this._sendExt('reload');
             }).catch(()=>{});
           }
           continue;
@@ -425,6 +425,7 @@ class McpManager {
     });
     socket.on('error', () => {});
   }
+  _fmtOut(v) { if (v == null) return ''; if (typeof v === 'string') return v; if (typeof v.text === 'string') return v.text; try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); } }
   async _callBrowserTool(name, a = {}) {
     if (name === 'browser_status') {
       return 'extReady=' + this.extReady + ' agent=' + (this.extInfo || 'none')
@@ -453,17 +454,17 @@ class McpManager {
       if (!tabId) {
         const created = await this._sendExt('tabs.new', { url: a.url }, 45000);
         const text = await this._sendExt('read', { tabId: Number(created.tabId) }).catch(() => '');
-        return '### Page\n- URL: ' + a.url + '\n- tabId: ' + created.tabId + '（新标签，已自动分组）\n### Text\n' + String(text || '').slice(0, 4000);
+        return '### Page\n- URL: ' + a.url + '\n- tabId: ' + created.tabId + '（新标签，已自动分组）\n### Text\n' + this._fmtOut(text).slice(0, 4000);
       }
       await this._sendExt('navigate', { tabId: Number(tabId), url: a.url }, 45000);
       const text = await this._sendExt('read', { tabId: Number(tabId) }).catch(() => '');
-      return '### Page\n- URL: ' + a.url + '\n- tabId: ' + tabId + '\n### Text\n' + String(text || '').slice(0, 4000);
+      return '### Page\n- URL: ' + a.url + '\n- tabId: ' + tabId + '\n### Text\n' + this._fmtOut(text).slice(0, 4000);
     }
-    if (name === 'browser_click') return '### Ran\n' + await this._sendExt('act', { action: 'click', tabId: a.tabId, selector: a.selector });
-    if (name === 'browser_type') return '### Ran\n' + await this._sendExt('act', { action: 'type', tabId: a.tabId, selector: a.selector, text: a.text });
-    if (name === 'browser_press_key') return '### Ran\n' + await this._sendExt('act', { action: 'press', tabId: a.tabId, key: a.key });
-    if (name === 'browser_scroll') return '### Ran\n' + await this._sendExt('act', { action: 'scroll', tabId: a.tabId, text: String(a.pixels || 600) });
-    if (name === 'browser_read') return '### Text\n' + String(await this._sendExt('read', { tabId: a.tabId }) || '').slice(0, 8000);
+    if (name === 'browser_click') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'click', tabId: a.tabId, selector: a.selector }));
+    if (name === 'browser_type') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'type', tabId: a.tabId, selector: a.selector, text: a.text }));
+    if (name === 'browser_press_key') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'press', tabId: a.tabId, key: a.key }));
+    if (name === 'browser_scroll') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'scroll', tabId: a.tabId, text: String(a.pixels || 600) }));
+    if (name === 'browser_read') return '### Text\n' + this._fmtOut(await this._sendExt('read', { tabId: a.tabId })).slice(0, 8000);
     if (name === 'browser_evaluate') return '### Result\n' + JSON.stringify(await this._sendExt('act', { action: 'eval', tabId: a.tabId, selector: a.expression }));
     if (name === 'browser_take_screenshot') {
       const b64 = await this._sendExt('shot', { tabId: a.tabId }, 45000);
