@@ -56,7 +56,7 @@
     (document.body || document.documentElement).appendChild(host);
   }
 
-  // 拟人弧线：微弧/S形/大弧随机 + 过冲回落 + 微抖动（模仿真实手腕轨迹）
+  // 拟人路径：直线/微弧/S形/大弧随机混合 + 过冲回落 + 微抖动（模仿真实手腕轨迹）
   function _humanPath(from, to) {
     const dx = to.x - from.x, dy = to.y - from.y;
     const dist = Math.hypot(dx, dy);
@@ -64,10 +64,16 @@
     const kind = Math.random();
     const side = Math.random() < 0.5 ? 1 : -1;
     const mids = [];
-    if (kind < 0.45) {            // 微弧
+    if (kind < 0.30) {            // 直线（带极微手抖，不是每条都硬弯）
+      const steps = Math.max(2, Math.round(dist / 90));
+      for (let si = 1; si < steps; si++) {
+        const t = si / steps;
+        mids.push({ x: from.x + dx * t + (Math.random() - 0.5) * dist * 0.02, y: from.y + dy * t + (Math.random() - 0.5) * dist * 0.02 });
+      }
+    } else if (kind < 0.62) {     // 微弧
       const bow = side * dist * (0.06 + Math.random() * 0.10);
       mids.push({ x: from.x + dx * 0.5 - dy / dist * bow, y: from.y + dy * 0.5 + dx / dist * bow });
-    } else if (kind < 0.75) {     // S 形
+    } else if (kind < 0.85) {     // S 形
       const b1 = side * dist * (0.10 + Math.random() * 0.14);
       const b2 = -side * dist * (0.08 + Math.random() * 0.12);
       mids.push({ x: from.x + dx * 0.33 - dy / dist * b1, y: from.y + dy * 0.33 + dx / dist * b1 });
@@ -162,21 +168,32 @@
       const yB = innerHeight * (dir > 0 ? 0.28 : 0.72);
       // 认领滚动：pageKernel 看到 __arenaScrollClaim 就不再瞬移 scrollBy，页面跟随手指
       if (scrollable) { try { window.__arenaScrollClaim = px; } catch (e) {} }
+      // 后台标签：Chrome 把 setTimeout 节流到 ~1Hz，逐帧手势会瘫 → 直接原生滚动保正确（前台才做手势）
+      if (document.hidden) {
+        try { window.scrollBy(0, px); } catch (e) {}
+        try { window.__arenaScrollGesture = { claim: px, done: true }; } catch (e) {}
+        last = { x, y: yB }; visual = { x, y: yB };
+        arrowEl.style.transform = "translate(" + x + "px, " + yB + "px)";
+        arrowEl.style.opacity = "1";
+        return { x, y: yB };
+      }
+      try { window.__arenaScrollGesture = { claim: px, done: false }; } catch (e) {}
       const version = actionVersion;
+      const finish = () => { moving = false; try { const g = window.__arenaScrollGesture; if (g && g.claim === px) g.done = true; } catch (e) {} };
       moving = true;
-      moveTo(x, yA);   // 接近段：随机弧线滑到起手位
+      moveTo(x, yA);   // 接近段：随机路径（直/弧混合）滑到起手位
       const d0 = Math.hypot(x - visual.x, yA - visual.y);
       const drift = 14 + Math.random() * 6;   // 惯性段手指前移量
       after(Math.max(160, Math.min(480, 160 + d0 * 0.35)) + 20, () => {
-        if (version !== actionVersion) return;
+        if (version !== actionVersion) { finish(); return; }
         moving = true;
         const dragTotal = px * 0.82, momTotal = px * 0.18;
         const dragDur = Math.max(420, Math.min(950, 300 + Math.abs(px) * 0.55));
-        const pts = _humanPath({ ...visual }, { x, y: yB });   // 拖拽段手指随机弧线
+        const pts = _humanPath({ ...visual }, { x, y: yB });   // 拖拽段：随机直线/弧线混合
         const ease = (t) => 1 - Math.pow(1 - t, 2.4);
         let prevS = 0;
         const step = (k) => {
-          if (version !== actionVersion) return;
+          if (version !== actionVersion) { finish(); return; }
           const t = Math.min(1, (k * 16) / dragDur);
           const s = ease(t);
           const dl = (s - prevS) * dragTotal; prevS = s;
@@ -189,7 +206,7 @@
           if (t < 1) { setTimeout(() => step(k + 1), 16); return; }
           let mPrev = 0; const mDur = 260 + Math.random() * 120;
           const mStep = (j) => {
-            if (version !== actionVersion) return;
+            if (version !== actionVersion) { finish(); return; }
             const u = Math.min(1, (j * 16) / mDur);
             const e2 = 1 - Math.pow(1 - u, 2.2);
             const dm = e2 * momTotal - mPrev; mPrev = e2 * momTotal;
@@ -201,13 +218,13 @@
             last = { x, y: fy };
             let bPrev = 0;
             const bStep = (h) => {
-              if (version !== actionVersion) return;
+              if (version !== actionVersion) { finish(); return; }
               const w = Math.min(1, (h * 16) / 160);
               const bs = Math.sin(w * Math.PI) * (-dir) * 9;
               const db = bs - bPrev; bPrev = bs;
               if (db) { try { window.scrollBy(0, db); } catch (e) {} }
               if (w < 1) { setTimeout(() => bStep(h + 1), 16); return; }
-              moving = false;
+              finish();
             };
             bStep(0);
           };

@@ -464,7 +464,7 @@ async function cursorCall(tabId, method, selector, label) {
 }
 
 function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
-_arenaBgRevCheck(4);
+_arenaBgRevCheck(5);
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();
@@ -522,9 +522,25 @@ chrome.tabs.onUpdated.addListener(async (tid2, info) => {
   }
 });
 chrome.tabs.onRemoved.addListener(tid=>{clearTimeout(arenaPointerTimers.get(tid));arenaPointerTimers.delete(tid);arenaPointerActivities.delete(tid);});
+// 等页面里的滚动手势完整跑完再返回（连续滚动永不互相打断）；页面没报告手势（旧光标/受限页）则立即放行
+async function arenaWaitScrollGesture(tabId, timeoutMs) {
+  const tid = Number(tabId);
+  if (!tid) return;
+  const t0 = Date.now();
+  for (;;) {
+    let st = null;
+    try {
+      const r = await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", func: () => { const g = window.__arenaScrollGesture; return g ? { claim: g.claim, done: g.done } : null; } });
+      st = (r && r[0] && r[0].result) || null;
+    } catch (e) { return; }
+    if (!st || st.done) return;
+    if (Date.now() - t0 > (timeoutMs || 5000)) return;
+    await new Promise((r2) => setTimeout(r2, 120));
+  }
+}
 async function act(d) {
   const a = String(d.action || "").toLowerCase();
-  if (a !== "eval" && a !== "upload" && a !== "batch") { if (a === "scroll" && !d.selector) { await arenaTouchCursor(d.tabId, "swipe", "", String(d.text || 600)); } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); } }
+  if (a !== "eval" && a !== "upload" && a !== "batch") { if (a === "scroll" && !d.selector) { await arenaTouchCursor(d.tabId, "swipe", "", String(d.text || 600)); await arenaWaitScrollGesture(d.tabId); } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); } }
   if (a === "batch") {
     await cursorInject(d.tabId);
     await cursorCall(d.tabId, "status", "", "批量执行中");
