@@ -83,7 +83,7 @@ mcpManager.activityHandler=({phase,tool,args})=>{
   return;
  }
  if(phase==='start'){showGlow();clearTimeout(glowTimer);}
- if(/^browser_/.test(String(tool||'')))return;
+ // 浏览器与桌面一致：受控即显示胶囊（浏览器无坐标，留空）
  if(phase==='start'){
   let coord='';
   const loc=args&&(args.loc||args.from_loc);

@@ -33,7 +33,7 @@ const DANGEROUS_TOOLS = new Set(['PowerShell', 'Registry', 'browser_evaluate', '
 const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久' };
 const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
-function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器也触发活动钩子；main 按浏览器/桌面分别选择蓝光和胶囊
+function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器/桌面都触发活动钩子；main 两条链都显示蓝框+胶囊（受控即出双视觉）
 // Arena 网关自有工具：/windows/mcp 下本地实现（不依赖 windows-mcp 后端），tools/list 时合并注入
 const GATEWAY_TOOLS = [
   { name: 'file_replace', description: '原子文本替换：读文件→计数校验→替换→UTF8 无 BOM 写回（顺带移除既有 BOM）。old 为精确字符串匹配；expectCount 提供时校验出现次数，不符则不写盘；old 已不存在而 new 已存在时返回 already-applied（幂等）。改代码首选，避免整文件重写导致的 BOM/转义/编码污染',
