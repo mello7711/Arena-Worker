@@ -86,7 +86,7 @@ class Setup {
      link=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{Path.Combine(folder,"Arena Worker.lnk")});Type lt=link.GetType();
      lt.InvokeMember("TargetPath",BindingFlags.SetProperty,null,link,new object[]{Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")});
      lt.InvokeMember("Arguments",BindingFlags.SetProperty,null,link,new object[]{"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \""+Path.Combine(dest,"launch.ps1")+"\""});
-     lt.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,link,new object[]{dest});lt.InvokeMember("IconLocation",BindingFlags.SetProperty,null,link,new object[]{Path.Combine(dest,@"desktop\app.ico")+",0"});
+     lt.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,link,new object[]{dest});lt.InvokeMember("IconLocation",BindingFlags.SetProperty,null,link,new object[]{Path.Combine(dest,@"desktop\arena-icon.ico")+",0"});
      lt.InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
     }finally{if(link!=null&&Marshal.IsComObject(link))Marshal.FinalReleaseComObject(link);}
    }

@@ -1,4 +1,4 @@
-﻿# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
+# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
 # Whitelist-only staging assembly + desensitization scan + manifest + portable zip.
 # Never copies .arena-gui (except the mihomo.exe binary into bundled\), mcp cache,
 # *.bak*, screenshots, tmp/patch scripts, test/, or dev node_modules.
@@ -32,7 +32,7 @@ function Log($m) { $log.Add($m); Write-Output $m }
 
 # ---------- whitelist ----------
 $DesktopFiles = @(
-  'guide.html','ai-cursor.py','app.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
+  'guide.html','ai-cursor.py','app.ico','arena-icon.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
   'control-box.html','control-glow.html','control-session.cjs','controls-preload.cjs','controls.html',
   'divider-preload.cjs','divider.html',
   'mail.mjs','main.cjs','mcp-manager.cjs','rotating-log.cjs','windows-control-visual.py','windows-mcp-service.cjs','package.json',
@@ -237,7 +237,7 @@ if (-not $NoShortcut) {
     $s.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $s.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $InstallDir 'launch.ps1') + '"'
     $s.WorkingDirectory = $InstallDir
-    $s.IconLocation = (Join-Path $InstallDir 'desktop\app.ico') + ',0'
+    $s.IconLocation = (Join-Path $InstallDir 'desktop\arena-icon.ico') + ',0'
     $s.Save()
   }
 }
