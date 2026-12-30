@@ -12,10 +12,6 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 教程包含安装登录、网络与代理、账号与模型池、鹈鹕和指纹抽取、进度接力、授权与高危审批、浏览器扩展、公网隧道和冷启动包。每个章节说明操作步骤、原理与常见问题。
 
-## 📺 宣传片
-
-[宣传片](assets/videos/Arena-Worker-GitHub.mp4)
-
 ## 🚀 安装与运行
 
 ### 安装版（推荐）
@@ -49,8 +45,7 @@ start-gui.bat
 
 ```
 Arena-Worker/
-├── assets/
-│   └── videos/          # 宣传视频
+├── assets/              # 运行时资源（页面探测脚本等）
 ├── bin/                 # 构建、打包与安装器脚本（Setup.cs 等）
 ├── desktop/             # Electron 主进程与 MCP 运行时
 ├── launcher/            # 本地桥接启动器（ArenaLocalBridge.cs）

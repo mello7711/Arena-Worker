@@ -3,10 +3,6 @@
 Windows desktop workspace: embedded Arena web UI, local bridge API, local MCP
 gateway (browser / Windows / PowerShell tools), proxy pool and tunnels.
 
-## Promotional video
-
-[Promotional video](assets/videos/Arena-Worker-GitHub.mp4)
-
 ## Run (portable)
 
 Unzip anywhere (Chinese characters and spaces in the path are OK), then run
