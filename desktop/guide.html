@@ -3,7 +3,7 @@
 <h2 id="快速查找">快速查找</h2>
 <ul><li><a href="#先用起来">先用起来</a></li><li><a href="#网络与代理先检查再切换">网络与代理：先检查，再切换</a></li><li><a href="#账号与模型池">账号与模型池</a></li><li><a href="#鹈鹕测试与指纹测试配合使用">鹈鹕测试与指纹测试：配合使用</a></li><li><a href="#接力把本地-ai-的进度带过来">接力：把本地 AI 的进度带过来</a></li><li><a href="#本地-mcp先设置授权再连接模型">本地 MCP：先设置授权，再连接模型</a></li><li><a href="#浏览器扩展安装与无痕">浏览器扩展：安装与无痕</a></li><li><a href="#公网隧道为什么云端模型能连回本机">公网隧道：为什么云端模型能连回本机</a></li><li><a href="#提交问题时怎样提供信息">提交问题时怎样提供信息</a></li></ul>
 <h2 id="先用起来">先用起来</h2>
-<ol><li>从项目 Releases 下载 Setup.exe 安装版，选择一个空的安装目录。默认安装到当前用户的 LocalAppData/Programs/Arena Worker。也可以下载 ZIP 解压后运行 Arena Worker.bat。</li><li>安装包已经包含 Electron 的 Chromium 内核与 cloudflared，无需为工作台登录另装 Chrome。安装 cloudflared 不会自动注册系统服务，也不会自动向公网开放电脑。</li><li>在工作台登录自己的 Arena 账号，先发送一条普通消息。页面提示额度用完时，应等待额度恢复；更换代理不能恢复账号额度。</li><li>想筛模型，打开右下角模型抽取；想控制电脑，进入左侧本地 MCP，按下文设置授权、连接和冷启动包。</li><li>工作台正常聊天与外部浏览器控制是两个功能。控制外部网页需要 Chrome 或 Edge，并安装 Arena Bridge 扩展。</li></ol>
+<ol><li>从项目 Releases 下载 Setup.exe 安装版，选择一个空的安装目录。默认安装到当前用户的 LocalAppData/Programs/Arena Worker。也可以下载 ZIP 解压后运行 Arena Worker.bat。</li><li>安装包已经包含 Electron 的 Chromium 内核与 cloudflared，无需为工作台登录另装 Chrome。安装 cloudflared 不会自动注册系统服务，也不会自动向公网开放电脑。</li><li>在工作台登录自己的 Arena 账号，先发送一条普通消息。页面提示额度用完时，应等待额度恢复；更换代理不能恢复账号额度。</li><li>想筛模型，打开右下角模型抽取；想控制电脑，进入左侧本地 MCP，按下文设置授权、连接和冷启动包。</li><li>工作台正常聊天与外部浏览器控制是两个功能。控制外部网页需要 Chrome 或 Edge，并安装 Arena Bridge 扩展。</li><li>关闭工作台窗口默认最小化到托盘：本地 MCP 与公网隧道继续在线；托盘右键菜单可显示/隐藏窗口、启动或停止本地 MCP、开关开机自启，或点「退出 Arena Worker」彻底退出。</li></ol>
 <h2 id="网络与代理常见问题">网络与代理常见问题</h2>
 <p align="center"><img src="../使用说明/图片/proxy-isolation.png" alt="代理原理" width="480"></p>
 <h3 id="抽模型时出现验证reconnect-或超时怎么办">抽模型时出现验证、reconnect 或超时，怎么办？</h3>

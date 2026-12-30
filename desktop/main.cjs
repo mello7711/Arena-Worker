@@ -293,7 +293,7 @@ async function openMail(email){const a=mailboxes.find(x=>x.email===email);if(!a)
 async function main(){
  trace('main ready');
   try{const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),2000);const r=await fetch('http://127.0.0.1:'+CDP_PORT+'/json/list',{signal:ctrl.signal});trace('cdp probe '+(r.ok?'ok':'http '+r.status)+' on '+CDP_PORT);}catch(e){trace('cdp probe failed on '+CDP_PORT+': '+String((e&&e.cause&&e.cause.code)||(e&&e.message)||e)+' (continue normal start)');}
- apiEnv=envFile();try{settings=JSON.parse(fs.readFileSync(SETTINGS,'utf8'));}catch{settings={proxy:'http://127.0.0.1:7890'};}if(!settings.proxy)settings.proxy='http://127.0.0.1:7890';
+ apiEnv=envFile();try{settings=JSON.parse(fs.readFileSync(SETTINGS,'utf8'));}catch{settings={proxy:'http://127.0.0.1:7890'};}if(!settings.proxy)settings.proxy='http://127.0.0.1:7890';if(settings.closeToTray===undefined)settings.closeToTray=true;if(settings.trayNoticeShown===undefined)settings.trayNoticeShown=false;
  // MCP resources 数据源：鹈鹕（本进程状态）+ 指纹连抽（后端 20140 /api/harvest/status）
  mcpManager.statusProviders={
    pelican:async()=>pelicanStatusSnapshot(),
@@ -311,7 +311,8 @@ async function main(){
  win=new BrowserWindow({show:false,frame:false,width:_w,height:_h,x:_wa.x+Math.max(0,Math.min(_wa.width-_w,Number(_sb.x)-_wa.x||0)),y:_wa.y+Math.max(0,Math.min(_wa.height-_h,Number(_sb.y)-_wa.y||0)),minWidth:1100,minHeight:720,title:'Arena Worker',icon:path.join(__dirname,'app.ico'),backgroundColor:'#252523',autoHideMenuBar:true,
   webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
  let _boundsTimer=null;const _saveBounds=()=>{clearTimeout(_boundsTimer);_boundsTimer=setTimeout(()=>{try{if(win&&!win.isDestroyed()&&!win.isMinimized()){settings.winMaximized=win.isMaximized();if(!win.isMaximized())settings.winBounds=win.getBounds();saveSettings();}}catch{}},400);};win.on('resize',_saveBounds);win.on('move',_saveBounds);
- win.once('ready-to-show',()=>{if(settings.winMaximized)win?.maximize();win?.show();win?.focus();layout();if(process.argv.includes('--open-mcp'))openMcpWindow();});
+ win.once('ready-to-show',()=>{if(settings.winMaximized)win?.maximize();if(!process.argv.includes('--hidden')){win?.show();win?.focus();}layout();if(process.argv.includes('--open-mcp'))openMcpWindow();});
+ createTray();
  win.on('unresponsive',()=>trace('native window unresponsive'));win.on('responsive',()=>trace('native window responsive'));
  win.webContents.on('render-process-gone',(_,details)=>trace('shell renderer gone: '+details.reason));
  win.webContents.on('console-message',(_event,...args)=>{const detail=args[0];if(detail&&typeof detail==='object'&&detail.level==='error')trace('shell console error: '+String(detail.message).slice(0,300));});
@@ -352,7 +353,7 @@ async function main(){
  win.contentView.addChildView(toastClip);
  toast.webContents.loadFile(path.join(__dirname,'toast.html'),{query:{surface:'panel'}});
  toast.webContents.on('did-finish-load',()=>applyShellTheme(currentPalette()));
- win.on('resize',layout);win.on('restore',layout);win.on('show',layout);win.on('minimize',hideViews);win.on('hide',hideViews);win.on('close',()=>{for(const view of [panel,arena,mail,sidebar,divider,controls,windowdots,toast,fabView])disposeView(view);panel=arena=mail=sidebar=divider=controls=windowdots=toast=fabView=null;});win.on('closed',()=>{mcpWin?.close();win=null;if(!quitting)app.quit();});
+ win.on('resize',layout);win.on('restore',layout);win.on('show',layout);win.on('minimize',hideViews);win.on('hide',hideViews);win.on('session-end',()=>{quitting=true;});win.on('close',(e)=>{if(!quitting&&settings.closeToTray!==false){e.preventDefault();try{win.hide();}catch{} if(!settings.trayNoticeShown){settings.trayNoticeShown=true;saveSettings();try{new (require('electron').Notification)({title:'Arena Worker 仍在后台运行',body:'MCP 与公网隧道保持在线；点击托盘图标可恢复窗口，托盘菜单可以退出。'}).show();}catch{}} trace('close to tray');return;} for(const view of [panel,arena,mail,sidebar,divider,controls,windowdots,toast,fabView])disposeView(view);panel=arena=mail=sidebar=divider=controls=windowdots=toast=fabView=null;});win.on('closed',()=>{mcpWin?.close();win=null;if(!quitting)app.quit();});
  startWorkspaceServer();
  await win.loadFile(path.join(__dirname,'shell.html'));layout();
  trace('shell loaded');
@@ -1985,8 +1986,46 @@ async function pelicanAutoRun(total,opts={}){
   }
 }
 function saveProxyVault(){if(!safeStorage.isEncryptionAvailable())throw Error('系统加密不可用');const tmp=PROXY_VAULT+'.tmp';fs.writeFileSync(tmp,safeStorage.encryptString(JSON.stringify(proxyData)));fs.renameSync(tmp,PROXY_VAULT);}
-app.on('second-instance',(_e,argv)=>{win?.show();win?.focus();if((argv||[]).includes('--open-mcp'))openMcpWindow();});
-app.on('before-quit',()=>{try{workspaceServer?.close();}catch{}});
+// ---- 托盘后台：关闭窗口不退出，MCP/隧道保持在线；托盘菜单可显示/隐藏、启停 MCP、开机自启、退出 ----
+let tray=null;
+const AUTOSTART_REG_KEY='ArenaWorker';
+function showMainWindow(){if(!win||win.isDestroyed())return;if(win.isMinimized())try{win.restore();}catch{} win.show();win.focus();}
+function autostartCommand(){return '"'+process.execPath+'" "'+__dirname+'" --hidden';}
+function autostartEnabled(){try{const cp=require('node:child_process');const out=cp.execFileSync('reg',['query','HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run','/v',AUTOSTART_REG_KEY],{windowsHide:true,encoding:'utf8'});return out.includes(AUTOSTART_REG_KEY);}catch{return false;}}
+function setAutostart(on){try{const cp=require('node:child_process');const key='HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';if(on)cp.execFileSync('reg',['add',key,'/v',AUTOSTART_REG_KEY,'/t','REG_SZ','/d',autostartCommand(),'/f'],{windowsHide:true});else cp.execFileSync('reg',['delete',key,'/v',AUTOSTART_REG_KEY,'/f'],{windowsHide:true});trace('autostart '+(on?'on':'off'));return true;}catch(e){trace('autostart toggle failed: '+String(e.message||e));return false;}}
+function trayMenuTemplate(){
+  let st={};try{st=mcpManager.status();}catch{}
+  const ready=!!st.ready, running=!!st.running, starting=!!st.starting;
+  const tun=st.tunnel||{};
+  return [
+    {label:'显示主界面',click:()=>showMainWindow()},
+    {label:'隐藏到托盘',click:()=>{try{if(win&&!win.isDestroyed())win.hide();}catch{}}},
+    {type:'separator'},
+    {label:'本地 MCP：'+(ready?'已就绪':(starting?'启动中…':'未就绪'))+(tun.running?' · 隧道在线':''),enabled:false},
+    {label:'启动本地 MCP',enabled:!running&&!starting,click:()=>{mcpManager.startAll().catch(e=>trace('tray startAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}},
+    {label:'停止本地 MCP',enabled:running,click:()=>{mcpManager.stopAll().catch(e=>trace('tray stopAll failed: '+String(e.message||e))).finally(()=>rebuildTrayMenu());}},
+    {type:'separator'},
+    {label:'关闭窗口时最小化到托盘',type:'checkbox',checked:settings.closeToTray!==false,click:(it)=>{settings.closeToTray=!!it.checked;saveSettings();rebuildTrayMenu();}},
+    {label:'开机自启（最小化到托盘）',type:'checkbox',checked:autostartEnabled(),click:(it)=>{if(!setAutostart(!!it.checked))rebuildTrayMenu();}},
+    {type:'separator'},
+    {label:'退出 Arena Worker',click:()=>{app.quit();}},
+  ];
+}
+function rebuildTrayMenu(){try{if(tray)tray.setContextMenu(require('electron').Menu.buildFromTemplate(trayMenuTemplate()));}catch(e){trace('tray menu failed: '+String(e.message||e));}}
+function createTray(){
+  if(tray)return;
+  try{
+    tray=new (require('electron').Tray)(path.join(__dirname,'app.ico'));
+    tray.setToolTip('Arena Worker');
+    tray.on('click',()=>{try{if(win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized())win.hide();else showMainWindow();}catch{}});
+    tray.on('double-click',()=>showMainWindow());
+    rebuildTrayMenu();
+    setInterval(()=>{if(tray)rebuildTrayMenu();},5000).unref?.();
+    trace('tray created');
+  }catch(e){tray=null;trace('tray create failed: '+String(e.message||e));}
+}
+app.on('second-instance',(_e,argv)=>{showMainWindow();if((argv||[]).includes('--open-mcp'))openMcpWindow();});
+app.on('before-quit',()=>{try{workspaceServer?.close();}catch{} try{if(tray){tray.destroy();tray=null;}}catch{}});
 app.on('before-quit',async event=>{if(quitting)return;event.preventDefault();quitting=true;try{await proxyRuntime?.close();}catch{} try{await mcpManager.stopAll({closeGateway:true});}catch{} if(backend&&!backend.killed){await new Promise(res=>{const to=setTimeout(()=>{try{require('node:child_process').execFile('taskkill',['/T','/F','/PID',String(backend.pid)],()=>{});}catch{} res();},3000); backend.once('exit',()=>{clearTimeout(to);res();}); try{backend.kill();}catch{clearTimeout(to);res();}});} app.quit();});
 app.whenReady().then(async()=>{
  net.createServer(socket=>{socket.once('data',async data=>{const command=data.toString().trim();try{
