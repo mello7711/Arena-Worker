@@ -401,10 +401,10 @@ class McpManager {
           this.extSocket = socket; this.extReady = true; this.extInfo = msg.agent || 'browser'; this.extBrowser = (msg.browser === 'edge' || msg.browser === 'chrome') ? msg.browser : (socket._arenaBrowser || null);
           for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展重连，请求已取消')); }
           this._extPending.clear();
-          if(msg.v!==6 && !this.extVersionChecked){
+          if(msg.v!==7 && !this.extVersionChecked){
             this.extVersionChecked=true;
             this._sendExt('version').then(v=>{
-              if(this.extSocket===socket&&String(v)!=='6')return this._sendExt('reload');
+              if(this.extSocket===socket&&String(v)!=='7')return this._sendExt('reload');
             }).catch(()=>{});
           }
           continue;

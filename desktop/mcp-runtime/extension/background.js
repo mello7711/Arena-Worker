@@ -2,7 +2,7 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "6";
+const BRIDGE_VERSION = "7";
 const GROUP_NAME = "Arena ▸ 自动";
 const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
 const GROUP_COLOR = "purple";
@@ -289,7 +289,17 @@ function pageKernel(sel, act, txt, key, opt) {
     if (act === "scroll") {
       const px = Number(txt) || 600;
       if (!sel || sel === "window" || sel === "page") {
+        const y0 = window.scrollY;
         window.scrollBy(0, px);
+        if (Math.abs(window.scrollY - y0) < 1) {
+          // 页面整体不能滚动时，滚动鼠标所在位置的可滚动区域
+          let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          while (el && el !== document.body && el !== document.documentElement) {
+            const cs = getComputedStyle(el);
+            if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2) { el.scrollBy(0, px); break; }
+            el = el.parentElement;
+          }
+        }
         return R(true, { scrollY: Math.round(window.scrollY), scrollH: document.body ? document.body.scrollHeight : 0 });
       }
       const hit = findAll(sel);
@@ -476,7 +486,7 @@ function arenaCursorRelease(tabId) {
 }
 async function act(d) {
   const a = String(d.action || "").toLowerCase();
-  if (a !== "eval" && a !== "upload" && a !== "batch") { await arenaTouchCursor(d.tabId, "point", d.selector, a); }
+  if (a !== "eval" && a !== "upload" && a !== "batch") { if (a === "scroll" && !d.selector) { await arenaTouchCursor(d.tabId, "swipe", "", String(d.text || 600)); } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); } }
   if (a === "batch") {
     await cursorInject(d.tabId);
     await cursorCall(d.tabId, "status", "", "批量执行中");

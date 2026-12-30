@@ -82,6 +82,16 @@
   // 接口供背景脚本调用：文字/状态已改为只在桌面顶部胶囊显示，页面内不再绘制
   window.__arenaCursor = {
     ready() { return true; },
+    // 滚动时的手指滑动：正数向下滚动，光标从下往上划；负数相反
+    swipe(el, lb) {
+      const dy = Number(lb) || 600;
+      const x = innerWidth / 2;
+      const y1 = dy > 0 ? innerHeight * 0.72 : innerHeight * 0.28;
+      const y2 = dy > 0 ? innerHeight * 0.28 : innerHeight * 0.72;
+      moveTo(x, y1);
+      setTimeout(() => moveTo(x, y2), 680);
+      return { x, y: y2 };
+    },
     point(el) { const c = center(el); moveTo(c.x, c.y); return c; },
     click(el) {
       const c = center(el);
