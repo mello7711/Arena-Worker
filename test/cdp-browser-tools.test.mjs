@@ -161,3 +161,38 @@ test('browser_real_input dispatches wheel, click, key and text via CDP Input', a
   const centered = JSON.parse(await call('browser_real_input', { cdpUrl: 'http://127.0.0.1:9222', action: 'wheel', deltaY: 300 }, { listTargets: list, connect: via(sess5) }));
   assert.deepEqual(centered.dispatched, { x: 400, y: 300, deltaX: 0, deltaY: 300 });
 });
+
+test('browser_ext_errors reads extension errors from the chrome://extensions page', async () => {
+  const extTarget = [{ id: 'ex1', type: 'page', title: 'Extensions', url: 'chrome://extensions/', ws: 'ws://ext' }];
+  const evalResult = { result: { value: { ok: true, extensions: [
+    { id: 'a', name: 'Arena Bridge', state: 'ENABLED', version: '1.0.0', runtimeErrors: [{ message: 'boom', source: 'background.js', severity: 'error' }], manifestErrors: [] },
+    { id: 'b', name: 'Clean', state: 'ENABLED', version: '2.0.0', runtimeErrors: [], manifestErrors: [] },
+  ] } } };
+  const sess = fakeSession((m) => m === 'Runtime.evaluate' ? evalResult : {});
+  const r = JSON.parse(await call('browser_ext_errors', { cdpUrl: 'http://127.0.0.1:9222' }, { listTargets: targets(extTarget), connect: via(sess) }));
+  assert.equal(r.ok, true);
+  assert.equal(r.total, 2);
+  assert.equal(r.withErrors, 1);
+  assert.equal(r.extensions[0].name, 'Arena Bridge');
+  assert.match(r.extensions[0].errors[0].message, /boom/);
+  assert.equal(sess.sent[0].method, 'Runtime.evaluate');
+  assert.equal(sess.sent[0].params.awaitPromise, true);
+  // all:true 返回全部扩展
+  const sess2 = fakeSession((m) => m === 'Runtime.evaluate' ? evalResult : {});
+  const all = JSON.parse(await call('browser_ext_errors', { cdpUrl: 'http://127.0.0.1:9222', all: true }, { listTargets: targets(extTarget), connect: via(sess2) }));
+  assert.equal(all.extensions.length, 2);
+  // extensionId 过滤
+  const sess2b = fakeSession((m) => m === 'Runtime.evaluate' ? evalResult : {});
+  const only = JSON.parse(await call('browser_ext_errors', { cdpUrl: 'http://127.0.0.1:9222', extensionId: 'b', all: true }, { listTargets: targets(extTarget), connect: via(sess2b) }));
+  assert.deepEqual(only.extensions.map((e) => e.id), ['b']);
+  // 没有 chrome://extensions 且打不开 → 优雅报错
+  const sess3 = fakeSession();
+  const none = JSON.parse(await call('browser_ext_errors', { cdpUrl: 'http://127.0.0.1:9222' }, { listTargets: targets([]), connect: via(sess3), openTarget: async () => null }));
+  assert.equal(none.ok, false);
+  assert.match(none.error, /chrome:\/\/extensions/);
+  // 自动打开 chrome://extensions 的路径
+  const sess4 = fakeSession((m) => m === 'Runtime.evaluate' ? evalResult : {});
+  const opened = JSON.parse(await call('browser_ext_errors', { cdpUrl: 'http://127.0.0.1:9222' }, { listTargets: targets([]), connect: via(sess4), openTarget: async (url) => url === 'chrome://extensions' ? extTarget[0] : null }));
+  assert.equal(opened.ok, true);
+  assert.equal(opened.withErrors, 1);
+});

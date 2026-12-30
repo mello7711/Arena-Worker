@@ -294,6 +294,11 @@ async function main(){
  trace('main ready');
   try{const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),2000);const r=await fetch('http://127.0.0.1:'+CDP_PORT+'/json/list',{signal:ctrl.signal});trace('cdp probe '+(r.ok?'ok':'http '+r.status)+' on '+CDP_PORT);}catch(e){trace('cdp probe failed on '+CDP_PORT+': '+String((e&&e.cause&&e.cause.code)||(e&&e.message)||e)+' (continue normal start)');}
  apiEnv=envFile();try{settings=JSON.parse(fs.readFileSync(SETTINGS,'utf8'));}catch{settings={proxy:'http://127.0.0.1:7890'};}if(!settings.proxy)settings.proxy='http://127.0.0.1:7890';
+ // MCP resources 数据源：鹈鹕（本进程状态）+ 指纹连抽（后端 20140 /api/harvest/status）
+ mcpManager.statusProviders={
+   pelican:async()=>pelicanStatusSnapshot(),
+   harvest:async()=>{try{const r=await fetch('http://127.0.0.1:20140/api/harvest/status',{headers:{Authorization:'Bearer '+apiEnv.ARENA_AGENT_BRIDGE_KEY}});if(!r.ok)return {ok:false,status:r.status,error:'harvest status HTTP '+r.status};return await r.json();}catch(e){return {ok:false,error:String((e&&e.message)||e)};}},
+ };
  mailboxes=loadVault();proxyRuntime=new ProxyRuntime(DATA);startProxyHealth();if(fs.existsSync(PROXY_VAULT)){try{proxyData=JSON.parse(safeStorage.decryptString(fs.readFileSync(PROXY_VAULT)));}catch(error){trace('proxy vault decrypt failed ('+String(error.message||error)+'), starting empty');}}
  const {CredentialStore}=await import('../src/credentials.mjs');
  const credentials=new CredentialStore({filePath:path.join(DATA,'credentials.json'),secret:apiEnv.STORAGE_ENCRYPTION_KEY});credentials.load();

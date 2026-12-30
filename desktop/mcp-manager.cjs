@@ -42,6 +42,8 @@ const GATEWAY_TOOLS = [
     inputSchema: { type: 'object', properties: { filter: { type: 'string', description: '按 Name 或 CommandLine 子串过滤，可选' }, limit: { type: 'integer', description: '最多返回条数，默认 100，上限 500' } } } },
   { name: 'log_tail', description: '读取日志文件最后 N 行（默认 200，上限 2000；文件超 8MB 只读尾部）。path 支持 %TEMP% 等环境变量展开',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, lines: { type: 'integer', description: '返回行数，默认 200' } }, required: ['path'] } },
+  { name: 'gateway_status', description: '一键查看网关状态：网关/电脑操作/浏览器扩展链路、隧道方式与地址、generation（网关启动代次）、当前在途请求数、控制会话归属、各组件状态',
+    inputSchema: { type: 'object', properties: {} } },
 ];
 const GATEWAY_TOOL_NAMES = new Set(GATEWAY_TOOLS.map(t => t.name));
 function needsControlSession(name, args) {
@@ -66,8 +68,9 @@ const BROWSER_TOOLS = [
   { name: 'browser_console_read', description: '经 CDP 读取页面/扩展 Service Worker 的控制台日志与未捕获异常（含 Log 域已缓存的条目 + 短暂等待新条目）。需要浏览器调试端口与 ARENA_DESKTOP_CDP_URL', inputSchema: { type: 'object', properties: { target: { type: 'string', description: '页面 URL/标题子串过滤（可选）' }, targetId: { type: 'string', description: 'CDP target id（可选）' }, waitMs: { type: 'integer', description: '等待新日志的毫秒数，默认 700，最大 3000' }, limit: { type: 'integer', description: '返回条数上限，默认 100' } } } },
   { name: 'browser_dom_pierce', description: '经 CDP 穿透 open/closed Shadow DOM 查询节点（DOM.getDocument pierce），可读关闭式 Shadow Root 里的元素与文本。selector 支持 标签/#id/.class/[attr=值] 复合写法', inputSchema: { type: 'object', properties: { target: { type: 'string' }, targetId: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, limit: { type: 'integer', description: '返回条数上限，默认 50' } } } },
   { name: 'browser_real_input', description: '经 CDP 向页面派发真实输入事件（滚轮/点击/移动/按键/输入文本），不依赖扩展。action: wheel | click | move | key | text', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['wheel','click','move','key','text'] }, target: { type: 'string' }, targetId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, deltaX: { type: 'number' }, deltaY: { type: 'number' }, pixels: { type: 'number' }, button: { type: 'string', enum: ['left','right','middle'] }, clickCount: { type: 'integer' }, key: { type: 'string' }, code: { type: 'string' }, text: { type: 'string' } }, required: ['action'] } },
+  { name: 'browser_ext_errors', description: '读取浏览器扩展错误页数据（经 CDP 在 chrome://extensions 页调用 chrome.developerPrivate.getExtensionsInfo），返回各扩展运行期错误与 manifest 错误。需要浏览器调试端口与 ARENA_DESKTOP_CDP_URL', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'true=返回全部扩展；默认只返回有错误的' }, extensionId: { type: 'string', description: '只看指定扩展 id（可选）' } } } },
 ];
-const CDP_BROWSER_TOOLS = new Set(['browser_ext_reload', 'browser_console_read', 'browser_dom_pierce', 'browser_real_input']);
+const CDP_BROWSER_TOOLS = new Set(['browser_ext_reload', 'browser_console_read', 'browser_dom_pierce', 'browser_real_input', 'browser_ext_errors']);
 const WINDOWS_TOOLS = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
 function coldstartAuthLine(issued) {
   return '授权有效期：' + DURATION_LABEL[issued.duration]
@@ -399,6 +402,61 @@ async function cdpRealInput(targets, args, connect) {
     return JSON.stringify({ ok: false, error: '未知 action：' + action + '（支持 wheel/click/move/key/text）' });
   } finally { try { s.close(); } catch {} }
 }
+function cdpHttpRequest(url, method = 'GET', timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url); } catch (e) { reject(new Error('无效的 CDP 地址：' + url)); return; }
+    const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); } });
+    });
+    req.on('error', reject);
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('CDP 请求超时：' + url)));
+    req.end();
+  });
+}
+async function cdpOpenTarget(base, url) {
+  const root = String(base).replace(/\/+$/, '');
+  for (const method of ['PUT', 'GET']) {
+    try {
+      const t = await cdpHttpRequest(root + '/json/new?' + url, method, 5000);
+      if (t && t.webSocketDebuggerUrl) return { id: String(t.id || ''), type: String(t.type || 'page'), title: String(t.title || ''), url: String(t.url || url), ws: String(t.webSocketDebuggerUrl) };
+    } catch {}
+  }
+  return null;
+}
+const CDP_EXT_ERRORS_EVAL = `new Promise((resolve) => {
+  const api = window.chrome && chrome.developerPrivate;
+  if (!api || !api.getExtensionsInfo) { resolve({ ok: false, error: 'chrome.developerPrivate 不可用（确认打开的是 chrome://extensions）' }); return; }
+  const done = (list) => resolve({ ok: true, extensions: (list || []).map(e => ({
+    id: e.id, name: e.name, state: e.state, version: e.version,
+    runtimeErrors: (e.runtimeErrors || []).map(r => ({ message: r.message, source: r.source, severity: r.severity })),
+    manifestErrors: (e.manifestErrors || []).map(r => ({ message: r.message })),
+  })) });
+  try { api.getExtensionsInfo({ includeDisabled: true, includeTerminated: true }, done); }
+  catch (e) { try { api.getExtensionsInfo(done); } catch (e2) { resolve({ ok: false, error: String((e2 && e2.message) || e2) }); } }
+})`;
+async function cdpExtErrors(targets, args, connect, openTarget) {
+  let t = targets.find(x => x.ws && x.type === 'page' && /^chrome:\/\/extensions/i.test(x.url));
+  if (!t && typeof openTarget === 'function') {
+    try { t = await openTarget('chrome://extensions'); } catch {}
+  }
+  if (!t) return JSON.stringify({ ok: false, error: '没找到 chrome://extensions 页面，也没能自动打开；请先手动打开 chrome://extensions 再重试' });
+  const s = await connect(t.ws);
+  try {
+    const r = await s.send('Runtime.evaluate', { expression: CDP_EXT_ERRORS_EVAL, awaitPromise: true, returnByValue: true }, 15000);
+    if (r && r.exceptionDetails) return JSON.stringify({ ok: false, error: 'chrome://extensions 页执行失败：' + String((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text || '').slice(0, 300) });
+    const val = r && r.result && r.result.value;
+    if (!val || val.ok !== true) return JSON.stringify({ ok: false, error: (val && val.error) || '读取扩展错误失败' });
+    const want = String(args.extensionId || '').trim();
+    let exts = Array.isArray(val.extensions) ? val.extensions : [];
+    if (want) exts = exts.filter(e => e.id === want);
+    const withErrors = exts.map(e => ({ id: e.id, name: e.name, state: e.state, version: e.version, errors: [...(e.runtimeErrors || []), ...(e.manifestErrors || [])] })).filter(e => e.errors.length);
+    const list = args.all === true ? exts : withErrors;
+    return JSON.stringify({ ok: true, total: exts.length, withErrors: withErrors.length, extensions: list, source: t.url.slice(0, 120) });
+  } finally { try { s.close(); } catch {} }
+}
 class McpManager {
   constructor({ dataDir, runtimeDir, log }) {
     this.runtimeDir = runtimeDir;
@@ -415,6 +473,8 @@ class McpManager {
       if (_injectedLog) { try { _injectedLog(msg); } catch {} }
     };
     this.gatewayLog = createRotatingLog(path.join(dataDir, 'logs', 'gateway.log'), { maxBytes: 5 * 1024 * 1024, maxFiles: 5 });
+    this._gatewayGen = 0; this._gatewayUpSince = null; this._gwInflight = 0;
+    this.statusProviders = null; // main.cjs 注入 { pelican: async () => snapshot, harvest: async () => status }，供 MCP resources 读取
     this.settings = { ...DEFAULT_SETTINGS };
     try { Object.assign(this.settings, JSON.parse(fs.readFileSync(this.settingsFile, 'utf8'))); } catch {}
     // 旧设置里的服务器中转/桥端口字段直接丢弃，公网只走 CF
@@ -689,12 +749,14 @@ class McpManager {
     catch (e) {
       return JSON.stringify({ ok: false, error: '连不上浏览器 CDP（' + base + '）：' + String((e && e.message) || e), hint: '确认 Chrome/Edge 是以 --remote-debugging-port=9222 启动，且端口与 ARENA_DESKTOP_CDP_URL 一致' });
     }
-    if (!Array.isArray(targets) || !targets.length) return JSON.stringify({ ok: false, error: '浏览器 CDP 没有可用的 target' });
+    if (!Array.isArray(targets)) targets = [];
+    if (!targets.length && name !== 'browser_ext_errors') return JSON.stringify({ ok: false, error: '浏览器 CDP 没有可用的 target' });
     try {
       if (name === 'browser_ext_reload') return await cdpExtReload(targets, args, connect);
       if (name === 'browser_console_read') return await cdpConsoleRead(targets, args, connect);
       if (name === 'browser_dom_pierce') return await cdpDomPierce(targets, args, connect);
       if (name === 'browser_real_input') return await cdpRealInput(targets, args, connect);
+      if (name === 'browser_ext_errors') return await cdpExtErrors(targets, args, connect, deps.openTarget || ((url) => cdpOpenTarget(base, url)));
       return JSON.stringify({ ok: false, error: 'unknown CDP browser tool: ' + name });
     } catch (e) {
       return JSON.stringify({ ok: false, error: String((e && e.message) || e) });
@@ -702,9 +764,28 @@ class McpManager {
   }
   // ---- Arena 网关自有工具实现（this-free，便于单测）----
   async _callGatewayTool(name, args) {
+    if (name === 'gateway_status') return JSON.stringify(this._gatewayStatus());
     const m = { file_replace: '_gwFileReplace', process_list: '_gwProcessList', log_tail: '_gwLogTail' }[name];
     if (!m) throw new Error('unknown gateway tool: ' + name);
     return McpManager.prototype[m](args || {}); // this-free，便于单测与热修
+  }
+  _gatewayStatus() {
+    const comp = {};
+    for (const [k, v] of Object.entries(this._comp || {})) comp[k] = { state: v.state, streak: v.streak, error: v.error || '' };
+    const svcPid = typeof this._windowsServicePid === 'function' ? this._windowsServicePid() : null;
+    return {
+      ok: true, at: new Date().toISOString(),
+      gateway: { ready: !!this.gatewayReady, port: this.settings.gatewayPort, generation: this._gatewayGen || 0, upSince: this._gatewayUpSince || null },
+      windows: { ready: !!this.windowsReady, port: this.settings.windowsPort, pid: (this.windows && this.windows.pid) || null,
+        standalone: typeof this._windowsStandaloneEnabled === 'function' && this._windowsStandaloneEnabled(),
+        supervisorPid: svcPid && svcPid.supervisor ? svcPid.supervisor : null },
+      browser: { extReady: !!this.extReady, extInfo: this.extInfo || null, extBrowser: this.extBrowser || null, extSocket: !!this.extSocket,
+        pendingExt: this._extPending ? this._extPending.size : 0, expectedVersion: BROWSER_BRIDGE_VERSION },
+      tunnel: { mode: this.settings.tunnelMode, publicUrl: (this._committedUrl && this._committedUrl()) || this.publicUrl || '',
+        switching: this._switchState ? { from: this._switchState.from, to: this._switchState.to } : null },
+      connections: { inflightHttp: this._gwInflight || 0, controlOwner: this.controlSession ? this.controlSession.owner : null, wantRunning: !!this.wantRunning },
+      components: comp,
+    };
   }
   _gwFileReplace(args) {
     const p = String(args.path || '');
@@ -758,7 +839,8 @@ class McpManager {
     return JSON.stringify({ ok: true, path: p, returned: out.length, truncated, lines: out });
   }
   // tools/list 转发后端并合并 GATEWAY_TOOLS；任何失败返回 null（调用方原样透传）
-  _windowsToolsMerged(rest, headers, rawBody) {
+  // 转发一次 RPC 到 windows 后端，用 mutate(j) 改响应；任何失败返回 null（调用方原样透传）
+  _windowsRpcMerged(rest, headers, rawBody, mutate) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (v) => { if (!settled) { settled = true; resolve(v); } };
@@ -771,11 +853,7 @@ class McpManager {
             const m = raw.match(/^data:\s*(\{.*\})\s*$/m) || raw.match(/^\s*(\{.*\})\s*$/);
             if (!m) return done(null);
             const j = JSON.parse(m[1]);
-            const tools = j && j.result && Array.isArray(j.result.tools) ? j.result.tools : null;
-            if (!tools) return done(null);
-            const names = new Set(tools.map(x => x.name));
-            for (const gt of GATEWAY_TOOLS) if (!names.has(gt.name)) tools.push(gt);
-            j.result.tools = tools;
+            if (!mutate(j)) return done(null);
             done(j);
           } catch { done(null); }
         });
@@ -785,6 +863,44 @@ class McpManager {
       upstream.on('error', () => done(null));
       upstream.end(rawBody);
     });
+  }
+  // tools/list 转发后端并合并 GATEWAY_TOOLS；任何失败返回 null（调用方原样透传）
+  _windowsToolsMerged(rest, headers, rawBody) {
+    return this._windowsRpcMerged(rest, headers, rawBody, (j) => {
+      const tools = j && j.result && Array.isArray(j.result.tools) ? j.result.tools : null;
+      if (!tools) return false;
+      const names = new Set(tools.map(x => x.name));
+      for (const gt of GATEWAY_TOOLS) if (!names.has(gt.name)) tools.push(gt);
+      j.result.tools = tools;
+      return true;
+    });
+  }
+  // initialize 响应里补上 resources 能力，让 MCP 客户端知道可以列/读运行状态资源
+  _windowsInitMerged(rest, headers, rawBody) {
+    return this._windowsRpcMerged(rest, headers, rawBody, (j) => {
+      if (!j || !j.result) return false;
+      j.result.capabilities = j.result.capabilities || {};
+      j.result.capabilities.resources = { listChanged: false, subscribe: false };
+      return true;
+    });
+  }
+  _mcpResources() {
+    return [
+      { uri: 'arena://pelican/status', name: '鹈鹕自动测试运行状态', description: '鹈鹕自动测试(pelican)当前/最近一次运行状态 JSON 快照', mimeType: 'application/json' },
+      { uri: 'arena://harvest/status', name: '指纹连抽运行状态', description: '指纹连抽(harvest)当前/最近一次运行状态 JSON 快照', mimeType: 'application/json' },
+    ];
+  }
+  async _gwResourceRead(uri) {
+    const p = this.statusProviders || {};
+    let data;
+    if (uri === 'arena://pelican/status') {
+      data = typeof p.pelican === 'function' ? await p.pelican() : { ok: false, error: '未接入 pelican 状态提供器（仅桌面工作台可用）' };
+    } else if (uri === 'arena://harvest/status') {
+      data = typeof p.harvest === 'function' ? await p.harvest() : { ok: false, error: '未接入 harvest 状态提供器（仅桌面工作台可用）' };
+    } else {
+      return null;
+    }
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   _uvEnv() {
     return {
@@ -1044,9 +1160,11 @@ class McpManager {
       }
     }
     this.browserReady = true;
+    this._gatewayGen = (this._gatewayGen || 0) + 1;
+    this._gatewayUpSince = new Date().toISOString();
     this._compOk('gateway');
     this._compLog('gateway', 'listening', '127.0.0.1:' + port);
-    this.gatewayLog(new Date().toISOString() + ' gateway listening 127.0.0.1:' + port);
+    this.gatewayLog(new Date().toISOString() + ' gateway listening 127.0.0.1:' + port + ' gen=' + this._gatewayGen);
   }
   _sendSse(res, obj, extraHeaders = {}) {
     const payload = 'event: message\ndata: ' + JSON.stringify(obj) + '\n\n';
@@ -1068,12 +1186,19 @@ class McpManager {
     };
     res.once('close', onDisconnect);
     const gwStart = Date.now();
-    res.once('finish', () => {
+    this._gwInflight = (this._gwInflight || 0) + 1;
+    let gwDone = false;
+    const gwFinish = () => {
+      if (gwDone) return;
+      gwDone = true;
+      this._gwInflight = Math.max(0, (this._gwInflight || 1) - 1);
       try {
         const tool = res.__gwTool ? ' tool=' + res.__gwTool : '';
         this.gatewayLog(new Date().toISOString() + ' ' + (req.method || '?') + ' ' + String(req.url || '') + ' -> ' + res.statusCode + tool + ' ' + (Date.now() - gwStart) + 'ms');
       } catch {}
-    });
+    };
+    res.once('finish', gwFinish);
+    res.once('close', gwFinish);
     try {
       const u = new URL(req.url || '/', 'http://127.0.0.1');
       if (u.pathname === '/health') {
@@ -1163,6 +1288,11 @@ class McpManager {
       // 走到这里一定是 /windows/*（/browser/* 上面已全部 return，其他路径 404）
       const backendPort = this.settings.windowsPort;
       const rest = u.pathname.slice('/windows'.length) || '/mcp';
+      const headers = { ...req.headers };
+      headers.host = '127.0.0.1:' + backendPort;
+      headers.authorization = 'Bearer ' + this.internalToken;
+      delete headers['x-api-key'];
+      headers['content-length'] = String(rawBody.length);
       // Arena 网关自有工具：本地实现，不打到 windows-mcp 后端
       if (isToolCall && GATEWAY_TOOL_NAMES.has(toolName)) {
         try {
@@ -1179,11 +1309,25 @@ class McpManager {
         const mergedBody = await this._windowsToolsMerged(rest, headers, rawBody);
         if (mergedBody) return this._sendSse(res, mergedBody);
       }
-      const headers = { ...req.headers };
-      headers.host = '127.0.0.1:' + backendPort;
-      headers.authorization = 'Bearer ' + this.internalToken;
-      delete headers['x-api-key'];
-      headers['content-length'] = String(rawBody.length);
+      // initialize：合并 resources 能力（合并失败则原样透传）
+      if (body.method === 'initialize') {
+        const mergedInit = await this._windowsInitMerged(rest, headers, rawBody);
+        if (mergedInit) return this._sendSse(res, mergedInit);
+      }
+      // MCP resources：pelican / harvest 运行状态
+      if (body.method === 'resources/list') {
+        return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { resources: this._mcpResources() } });
+      }
+      if (body.method === 'resources/read') {
+        const uri = String((body.params && body.params.uri) || '');
+        try {
+          const r = await this._gwResourceRead(uri);
+          if (!r) return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'unknown resource: ' + uri } });
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: r });
+        } catch (e) {
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: String((e && e.message) || e) } });
+        }
+      }
       await new Promise(resolveUpstream => {
       const upstream = http.request({
         host: '127.0.0.1', port: backendPort, method: req.method, path: rest + u.search, headers,
