@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -69,7 +69,7 @@ class Setup {
    if(Directory.Exists(dest))Directory.Delete(dest,false);
    Directory.Move(stage,dest);committed=true;
    string warning="";
-   if(!test){try{CreateShortcuts(dest);}catch{warning="程序已安装，但快捷方式未能创建。可使用下方按钮打开工作台。";}}
+   if(!test){try{CreateShortcuts(dest);}catch{warning="程序已安装，但快捷方式未能创建。可使用下方按钮打开 Arena Worker。";}}
    Report(progress,100,"安装完成");return warning;
   }finally{
    // stage is a newly-created sibling owned solely by this install attempt.

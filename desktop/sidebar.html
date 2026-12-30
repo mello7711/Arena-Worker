@@ -881,12 +881,12 @@ function renderMcpView(){
         +'<div class="mcp-ts-step"><b><i>1</i>下载安装</b><p>官网下载 Windows 版，安装后打开。</p><button class="mcp-ts-btn" data-mcp="ts-download">下载 Tailscale</button></div>'
         +'<div class="mcp-ts-step"><b><i>2</i>注册登录</b><p>点 Log in 登录，看到 Connected 即可。</p><button class="mcp-ts-btn" data-mcp="ts-admin">打开网页后台</button></div>'
         +'<div class="mcp-ts-step"><b><i>3</i>允许 Funnel</b><p>网页后台点 Enable Funnel，只需一次；没提示就跳过。</p><button class="mcp-ts-btn" data-mcp="ts-admin">允许 Funnel</button></div>'
-        +'<div class="mcp-ts-step"><b><i>4</i>工作台自动开启</b><p>选中 Tailscale，自动开 Funnel，固定地址不用重发包。</p><div class="mcp-ts-auto">自动完成，无需操作</div></div>'
+        +'<div class="mcp-ts-step"><b><i>4</i>Arena Worker 自动开启</b><p>选中 Tailscale，自动开 Funnel，固定地址不用重发包。</p><div class="mcp-ts-auto">自动完成，无需操作</div></div>'
         +'</div></div>':'')
       +(mcpCfGuide?'<div class="mcp-ts-guide mcp-cf-guide"><h3>Cloudflare 使用方法<span>快速隧道被限流时用命名隧道</span></h3><div class="mcp-ts-steps">'
         +'<div class="mcp-ts-step"><b><i>1</i>快速隧道（零配置）</b><p>选中 Cloudflare 自动申请临时地址。当前出口被 Cloudflare 按 IP 限流（HTTP 429）时会失败，等冷却或换网络可恢复。</p></div>'
         +'<div class="mcp-ts-step"><b><i>2</i>命名隧道（需账号+域名，稳定）</b><p>需要 Cloudflare 账号和已托管的域名。在命令行执行：</p><div class="mcp-ts-code">cloudflared tunnel login<br>cloudflared tunnel create arena-worker<br>cloudflared tunnel route dns arena-worker arena.你的域名.com</div></div>'
-        +'<div class="mcp-ts-step"><b><i>3</i>填入工作台</b><p>把隧道名和公网域名填下面两个框，保存后选中 Cloudflare 即走命名隧道。</p>'
+        +'<div class="mcp-ts-step"><b><i>3</i>填入 Arena Worker</b><p>把隧道名和公网域名填下面两个框，保存后选中 Cloudflare 即走命名隧道。</p>'
         +'<div class="mcp-cf-fields"><label>隧道名<input id="mcpCfTunnelName" type="text" value="'+escHtml(cfg.cfTunnelName||'')+'" placeholder="如 arena-worker"></label><label>公网域名<input id="mcpCfPublicUrl" type="text" value="'+escHtml(cfg.cfPublicUrl||'')+'" placeholder="https://arena.你的域名.com"></label></div>'
         +'<div class="mcp-actions"><button class="mcp-btn" data-mcp="cf-save">保存</button></div></div></div></div>':'')
       ;
