@@ -216,6 +216,8 @@ https://<你的公网地址>
 - **CDP 直连兜底**：给 Chrome 加 `--remote-debugging-port=9222` 并设置 `ARENA_DESKTOP_CDP_URL` 后，console 读取、关闭式 Shadow DOM 穿透、真实输入派发、扩展强制重载四个工具经调试端口直连，扩展陈旧或未就绪时依旧可控。
 - **全程留痕**：gateway.log 逐请求一行（方法/路径/状态/耗时），另有调用记录界面与审计存储；配合目录受限授权与高危确认，能力边界始终可见、可查、可撤销。
 
+> 实现细节与踩坑记录（独立常驻 / CDP / 单锁双主 / 打包白名单的来龙去脉）见 [docs/mcp-pitfalls.md](docs/mcp-pitfalls.md)。
+
 ## 浏览器扩展：安装与无痕
 
 <p align="center"><img src="使用说明/图片/浏览器安装-实拍.png" alt="本地界面实拍" width="680"></p>
