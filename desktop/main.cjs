@@ -544,8 +544,10 @@ function startThemePolling(){
     finally{themePollBusy=false;}
   },2500);
 }
+function openArenaLinksExternally(v){v.webContents.setWindowOpenHandler(({url})=>{if(!/^https:\/\//i.test(url))return {action:'deny'};let host='';try{host=new URL(url).hostname.toLowerCase();}catch{}const inApp=host==='arena.ai'||host.endsWith('.arena.ai')||host==='accounts.google.com';if(inApp)return {action:'allow',overrideBrowserWindowOptions:{parent:win,width:1000,height:760,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,session:v.webContents.session}}};shell.openExternal(url).catch(()=>{});return {action:'deny'};});}
 function attachArena(v){
   secureView(v);
+  openArenaLinksExternally(v);
   v.webContents.on('dom-ready',()=>v.webContents.send('arena-corner-color',currentPalette().side));
   v.webContents.on('did-finish-load',()=>{scheduleSidebarRefresh(900);});
 }
