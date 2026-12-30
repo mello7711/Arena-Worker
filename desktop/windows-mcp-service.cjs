@@ -27,13 +27,14 @@ function portOpen(port) {
   });
 }
 
-let child = null, stopping = false, restartTimer = null;
+let child = null, stopping = false, restartTimer = null, rapidFails = 0, lastSpawnAt = 0;
 function scheduleRestart(delay = 1500) {
   if (stopping || restartTimer) return;
   restartTimer = setTimeout(() => { restartTimer = null; spawnChild(); }, delay);
 }
 async function spawnChild() {
   if (stopping || child) return;
+  if (!fs.existsSync(cfgPath)) { log('config removed (uninstalled); supervisor exiting'); setTimeout(() => process.exit(0), 200); return; }
   // 端口已被占用（已有实例/上一轮残留）：不再叠加新实例，等端口释放后再拉起，避免刷屏死循环
   if (await portOpen(cfg.port)) { log('port ' + cfg.port + ' already in use; waiting 5s'); writePid(0); scheduleRestart(5000); return; }
   if (stopping || child) return;
@@ -53,11 +54,15 @@ async function spawnChild() {
     log('spawn failed: ' + String((e && e.message) || e));
     child = null; scheduleRestart(); return;
   }
+  lastSpawnAt = Date.now();
   log('started windows-mcp pid=' + child.pid + ' port=' + cfg.port);
   writePid(child.pid);
   child.on('exit', (code, signal) => {
     log('windows-mcp exited code=' + code + ' signal=' + (signal || ''));
     child = null; writePid(0);
+    const uptime = Date.now() - (lastSpawnAt || 0);
+    rapidFails = uptime < 15000 ? rapidFails + 1 : 0;
+    if (rapidFails >= 6) { log('windows-mcp failed ' + rapidFails + ' rapid starts in a row; supervisor giving up (fix the cause, then restart the service)'); setTimeout(() => process.exit(1), 200); return; }
     if (!stopping) scheduleRestart();
   });
   child.on('error', (err) => { log('windows-mcp error: ' + String((err && err.message) || err)); });
