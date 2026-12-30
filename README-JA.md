@@ -1,9 +1,5 @@
 # Arena Worker — Windows デスクトップワークベンチ
 
-<p align="center">
-  🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README.md">中文</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>日本語</b>&nbsp;&nbsp;🌐
-</p>
-
 <p align="center"><img src="assets/images/Arena-Worker.png" alt="Arena Worker" width="720"></p>
 
 Arena Worker は Windows 向けのデスクトップワークベンチ（Electron）です。Arena の Web インターフェース、ローカルブリッジ API、ローカル MCP ゲートウェイ（ブラウザ / Windows / PowerShell ツール）を内蔵し、プロキシプールとトンネルに対応しています。モデルのフィンガープリントテスト、ペリカンによる選別ベンチマーク、セッションの整理、ローカル MCP の自動化に使えます。
@@ -312,3 +308,7 @@ Arena Worker 自体は **MIT ライセンス** です。サードパーティ製
 
 このビルドを入手した経路からフィードバックするか、GitHub で Issue を提出してください：
 https://github.com/mello7711/Arena-Worker/issues
+
+---
+
+<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README.md">中文</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>日本語</b>&nbsp;&nbsp;🌐</p>

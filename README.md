@@ -1,7 +1,5 @@
 # Arena Worker — Windows 桌面工作台
 
-<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>中文</b>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README-JA.md">日本語</a>&nbsp;&nbsp;🌐</p>
-
 <p align="center"><img src="assets/images/Arena-Worker.png" alt="Arena Worker" width="720"></p>
 
 Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网页界面、本地桥接 API、本地 MCP 网关（浏览器 / Windows / PowerShell 工具），并支持代理池与隧道。适用于模型指纹测试、鹈鹕筛选基准、会话整理和本地 MCP 自动化。
@@ -310,3 +308,7 @@ Arena Worker 本身基于 **MIT 许可证**。第三方组件保留各自的许�
 
 请通过获取本构建版本的渠道反馈，或在 GitHub 提交 Issue：
 https://github.com/mello7711/Arena-Worker/issues
+
+---
+
+<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README.md">中文</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>日本語</b>&nbsp;&nbsp;🌐</p>
