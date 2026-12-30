@@ -49,7 +49,7 @@ body{margin:0;height:100%;overflow:hidden;background:var(--side);color:var(--tex
 .ava{width:28px;height:28px;border-radius:50%;flex:0 0 auto;object-fit:cover;background:var(--active);display:flex;align-items:center;justify-content:center;color:var(--text);font-size:13px;font-weight:600}
 .ava img{width:100%;height:100%;border-radius:50%;display:block}
 .meta{flex:1 1 auto;overflow:hidden;padding-right:16px;display:flex;align-items:center;height:100%}
-.meta .em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:1;display:flex;align-items:center}
+.meta .em{overflow:hidden;overflow-wrap:break-word;font-size:13px;line-height:1.25;max-height:2.6em;display:block}
 .nav .row.on{background:var(--hover);color:var(--text)}
 .pool-bar{display:flex;gap:6px;padding:4px 6px 8px}
 .pool-btn{flex:1;height:28px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}
@@ -566,7 +566,11 @@ function render(){
   if(state.error)list.insertAdjacentHTML('afterbegin','<div class="err">'+escHtml(state.error)+'</div>');
 
   const email=state.me&&state.me.email?state.me.email:(state.loggedIn?'':'未登录');
-  $('#email').textContent=email||'未登录';
+  const emailEl=$('#email');
+  const at=String(email||'').indexOf('@');
+  if(at>0)emailEl.innerHTML=escHtml(email.slice(0,at))+'<wbr>'+escHtml(email.slice(at));
+  else emailEl.textContent=email||'未登录';
+  emailEl.title=email||'';
   const ava=$('#ava');
   if(state.avatar){ava.innerHTML='<img src="'+state.avatar+'">';}
   else{ava.textContent=state.me&&state.me.email?state.me.email[0].toUpperCase():'?';}
