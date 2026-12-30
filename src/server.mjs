@@ -1280,7 +1280,7 @@ export function createServer({ bridge, config }) {
         targetMode: body.targetMode,
         renameMatched: body.renameMatched === true,
         untilTarget: body.untilTarget === true,
-        intervalMs: Number(body.intervalMs || 3000),
+        intervalMs: Number(body.intervalMs ?? 3000),
       });
       if (!result.ok) return json(res, 400, { error: { message: result.error } });
       return json(res, 200, result);
@@ -1302,7 +1302,7 @@ export function createServer({ bridge, config }) {
     if (req.method === "POST" && url.pathname === "/api/pelican/start") {
       const body = await readBody(req);
       const scoreMode = ["none", "still", "motion"].includes(body.scoreMode) ? body.scoreMode : (body.score === true ? "motion" : "none");
-      const r = await desktopPelicanInvoke(config, "pelican-auto-start", { times: body.infinite === true ? 0 : Math.max(1, Math.min(10000, Number(body.times ?? ((Number(body.rounds || 1)) * (Number(body.count || 5)))) || 5)), infinite: body.infinite === true, scoreMode, score: scoreMode !== "none", intervalSec: Math.max(0, Math.min(3600, Number(body.intervalSec || 30))) });
+      const r = await desktopPelicanInvoke(config, "pelican-auto-start", { times: body.infinite === true ? 0 : Math.max(1, Math.min(10000, Number(body.times ?? ((Number(body.rounds || 1)) * (Number(body.count || 5)))) || 5)), infinite: body.infinite === true, scoreMode, score: scoreMode !== "none", intervalSec: Math.max(0, Math.min(3600, Number(body.intervalSec ?? 30))) });
       if (!r || r.error) return json(res, 400, { error: { message: (r && r.error) || "启动失败" } });
       return json(res, 200, r);
     }

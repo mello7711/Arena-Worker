@@ -5,13 +5,13 @@ import vm from 'node:vm';
 
 function cursorRuntime() {
   const nodes=[],timers=[];
-  function node() { const n={style:{},appendChild(){}}; nodes.push(n); return n; }
-  const document={createElement:node,createElementNS:node,documentElement:{contains:n=>nodes.includes(n),appendChild(){}},body:{appendChild(){}}};
+  function node() { const n={style:{},appendChild(){},remove(){nodes.splice(nodes.indexOf(n),1);}}; nodes.push(n); return n; }
+  const document={querySelectorAll:()=>nodes.filter(n=>n.id==='arena-cursor-host'),createElement:node,createElementNS:node,documentElement:{contains:n=>nodes.includes(n),appendChild(){}},body:{appendChild(){}}};
   const context={document,innerWidth:1000,innerHeight:800,setTimeout:(fn,ms)=>timers.push({fn,ms}),requestAnimationFrame:fn=>fn()};
   context.window=context;
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(new URL('../desktop/mcp-runtime/extension/cursor.js',import.meta.url),'utf8'),context);
-  return {cursor:context.__arenaCursor,timers,arrow:()=>nodes.find(n=>n.id==='arena-cursor-arrow')};
+  return {context,cursor:context.__arenaCursor,timers,arrow:()=>nodes.find(n=>n.id==='arena-cursor-arrow')};
 }
 const target=(x,y)=>({getBoundingClientRect:()=>({left:x-10,top:y-10,width:20,height:20})});
 
@@ -44,4 +44,22 @@ test('click feedback begins when the glide ends and uses a subtle press',()=>{
  assert.ok(rel);
  rel.fn();
  assert.match(arrow().style.transform,/scale\(1\)/);
+});
+
+
+test('native wheel gestures animate without also scrolling the document',()=>{
+ const {context,cursor,timers}=cursorRuntime();let scrolls=0;
+ context.document.documentElement.scrollHeight=5000;context.scrollBy=()=>scrolls++;
+ cursor.swipe(null,'600');
+ let budget=1000;while(timers.length&&budget-->0)timers.shift().fn();
+ assert.ok(budget>0);assert.equal(scrolls,0);
+});
+
+
+test('short arc segments start at the current point instead of teleporting',()=>{
+ const {cursor,timers,arrow}=cursorRuntime();
+ cursor.pointAt(null,JSON.stringify({x:510,y:405,path:'arc'}));
+ assert.equal(arrow().style.transform,'translate(500px, 400px)');
+ let budget=1000;while(timers.length&&budget-->0)timers.shift().fn();
+ assert.equal(arrow().style.transform,'translate(510px, 405px)');
 });

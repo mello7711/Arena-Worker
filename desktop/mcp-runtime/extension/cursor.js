@@ -1,12 +1,14 @@
 // Arena 虚拟光标 —— 与桌面 ai-cursor.py 同款箭头（深灰 + 白描边）
 // 纯视觉层，pointer-events:none，绝不拦截页面事件；只由自动化动作驱动，不跟随真实鼠标
 (() => {
-  if (window.__arenaCursorReady) return;
+  if (window.__arenaCursorReady && window.__arenaCursorRevision === 18) return;
+  window.__arenaCursor?.cancel?.();
+  document.querySelectorAll('#arena-cursor-host').forEach(node => node.remove());
   window.__arenaCursorReady = true;
+  window.__arenaCursorRevision = 18;
 
   // 72 CSS px logical canvas; desktop renderer applies the system DPI to this size.
   const A = 72;   // 箭头画布（CSS px）
-  const MOVE_MS = 200;
   const R = 38;    // 点击波纹直径
   const PURPLE = "#1c1c21";          // shared dark charcoal
   const GREEN = "#22c55e";
@@ -17,7 +19,6 @@
   let last = { x: innerWidth / 2, y: innerHeight / 2 };
   let visual = { x: last.x, y: last.y };   // 当前视觉位置：被打断时从这里续走，不瞬跳
   let moving = false;                      // 手势进行中，seed 不得打断
-  let moveRaf = null;
   let actionVersion = 0;
   function after(ms, fn) {
     const version = actionVersion;
@@ -40,7 +41,7 @@
     ringEl.id = "arena-cursor-ring";
     ringEl.style.cssText = "position:fixed;width:" + R + "px;height:" + R + "px;margin-left:" + (-R / 2) + "px;margin-top:" + (-R / 2) + "px;border-radius:50%;border:3px solid " + PURPLE + ";pointer-events:none;opacity:0;box-shadow:0 0 12px rgba(98,171,255,.55)";
 
-    // 箭头：几何与桌面一致（144 画布、TIP(58,49)），按 108 CSS px 显示
+    // 箭头与桌面使用相同几何，按 72 CSS px 显示
     arrowEl = document.createElement("div");
     arrowEl.id = "arena-cursor-arrow";
     arrowEl.style.cssText = "position:fixed;left:0;top:0;width:" + A + "px;height:" + A + "px;margin-left:" + (-A * 58 / 144) + "px;margin-top:" + (-A * 49 / 144) + "px;pointer-events:none;transform:translate(" + last.x + "px," + last.y + "px);transition:transform 620ms cubic-bezier(.45,.05,.25,1);filter:drop-shadow(0 0 10px rgba(98,171,255,.45)) drop-shadow(0 2px 4px rgba(0,0,0,.35));opacity:1";
@@ -57,11 +58,12 @@
   }
 
   // 拟人路径：直线/微弧/S形/大弧随机混合 + 过冲回落 + 微抖动（模仿真实手腕轨迹）
-  function _humanPath(from, to) {
+  function _humanPath(from, to, mode = 'auto') {
     const dx = to.x - from.x, dy = to.y - from.y;
     const dist = Math.hypot(dx, dy);
-    if (dist < 24) return [to];
-    const kind = Math.random();
+    if (mode === 'straight') return [from, to];
+    if (dist < 24) return [from, to];
+    const kind = mode === 'arc' ? .5 : Math.random();
     const side = Math.random() < 0.5 ? 1 : -1;
     const mids = [];
     if (kind < 0.30) {            // 直线（带极微手抖，不是每条都硬弯）
@@ -71,7 +73,7 @@
         mids.push({ x: from.x + dx * t + (Math.random() - 0.5) * dist * 0.02, y: from.y + dy * t + (Math.random() - 0.5) * dist * 0.02 });
       }
     } else if (kind < 0.62) {     // 微弧
-      const bow = side * dist * (0.06 + Math.random() * 0.10);
+      const bow = side * dist * (mode === 'arc' ? .3 : 0.06 + Math.random() * 0.10);
       mids.push({ x: from.x + dx * 0.5 - dy / dist * bow, y: from.y + dy * 0.5 + dx / dist * bow });
     } else if (kind < 0.85) {     // S 形
       const b1 = side * dist * (0.10 + Math.random() * 0.14);
@@ -88,7 +90,7 @@
     mids.push({ x: to.x + dx * over, y: to.y + dy * over });
     // Catmull-Rom 采样为密集点列
     const pts = [{ ...from }, ...mids, { ...to }];
-    const out = [];
+    const out = [{ ...from }];
     for (let i = 0; i < pts.length - 1; i++) {
       const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
       const seg = Math.max(6, Math.round(dist / 14));
@@ -103,11 +105,12 @@
     out.push({ ...to });
     return out;
   }
-  function moveTo(x, y) {
+  function moveTo(x, y, mode = 'auto') {
     ensure();
+    moving = true;
     const from = { ...visual };
     const to = { x, y };
-    const pts = _humanPath(from, to);
+    const pts = _humanPath(from, to, mode);
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const dur = Math.max(160, Math.min(480, 160 + dist * 0.35));
     arrowEl.style.transition = "none";
@@ -127,6 +130,7 @@
     };
     frame(0);
     last = { x, y };
+    return dur;
   }
 
   function ripple(x, y, color) {
@@ -155,31 +159,35 @@
   // 接口供背景脚本调用：文字/状态已改为只在桌面顶部胶囊显示，页面内不再绘制
   window.__arenaCursor = {
     ready() { return true; },
+    pointAt(el, label) {
+      const point = JSON.parse(label);
+      actionVersion++;
+      const duration = moveTo(point.x, point.y, point.path);
+      return {x:point.x,y:point.y,duration};
+    },
+    feedbackAt(el, label) {
+      const point = JSON.parse(label); ripple(point.x, point.y, PURPLE);
+      return {x:point.x,y:point.y};
+    },
+    cancel() { actionVersion++; moving = false; },
     // 滚动时的手指滑动：正数向下滚动，光标从下往上划；负数相反
     swipe(el, lb) {
       actionVersion++;
       ensure();
       const px = Math.max(-3000, Math.min(3000, Number(lb) || 600));
       const dir = px > 0 ? 1 : -1;
-      const doc = document.documentElement;
-      const scrollable = (doc && doc.scrollHeight > innerHeight + 2) || (window.scrollY || 0) > 0;
       const x = Math.round(innerWidth * (0.5 + (Math.random() * 0.16 - 0.08)));
       const yA = innerHeight * (dir > 0 ? 0.72 : 0.28);
       const yB = innerHeight * (dir > 0 ? 0.28 : 0.72);
-      // 认领滚动：pageKernel 看到 __arenaScrollClaim 就不再瞬移 scrollBy，页面跟随手指
-      if (scrollable) { try { window.__arenaScrollClaim = px; } catch (e) {} }
-      // 后台标签：Chrome 把 setTimeout 节流到 ~1Hz，逐帧手势会瘫 → 直接原生滚动保正确（前台才做手势）
+      // 后台标签不播放分帧动画；实际滚动始终由后台的原生输入负责。
       if (document.hidden) {
-        try { window.scrollBy(0, px); } catch (e) {}
-        try { window.__arenaScrollGesture = { claim: px, done: true }; } catch (e) {}
         last = { x, y: yB }; visual = { x, y: yB };
         arrowEl.style.transform = "translate(" + x + "px, " + yB + "px)";
         arrowEl.style.opacity = "1";
         return { x, y: yB };
       }
-      try { window.__arenaScrollGesture = { claim: px, done: false }; } catch (e) {}
       const version = actionVersion;
-      const finish = () => { moving = false; try { const g = window.__arenaScrollGesture; if (g && g.claim === px) g.done = true; } catch (e) {} };
+      const finish = () => { moving = false; };
       moving = true;
       moveTo(x, yA);   // 接近段：随机路径（直/弧混合）滑到起手位
       const d0 = Math.hypot(x - visual.x, yA - visual.y);
@@ -187,46 +195,30 @@
       after(Math.max(160, Math.min(480, 160 + d0 * 0.35)) + 20, () => {
         if (version !== actionVersion) { finish(); return; }
         moving = true;
-        const dragTotal = px * 0.82, momTotal = px * 0.18;
         const dragDur = Math.max(420, Math.min(950, 300 + Math.abs(px) * 0.55));
         const pts = _humanPath({ ...visual }, { x, y: yB });   // 拖拽段：随机直线/弧线混合
         const ease = (t) => 1 - Math.pow(1 - t, 2.4);
-        let prevS = 0;
         const step = (k) => {
           if (version !== actionVersion) { finish(); return; }
           const t = Math.min(1, (k * 16) / dragDur);
           const s = ease(t);
-          const dl = (s - prevS) * dragTotal; prevS = s;
-          if (dl) { try { window.scrollBy(0, dl); } catch (e) {} }
           const idx = s * (pts.length - 1), i = Math.floor(idx), f = idx - i;
           const p = pts[i], q = pts[Math.min(pts.length - 1, i + 1)];
           const gx = p.x + (q.x - p.x) * f, gy = p.y + (q.y - p.y) * f;
           arrowEl.style.transform = "translate(" + gx + "px, " + gy + "px)";
           visual = { x: gx, y: gy };
           if (t < 1) { setTimeout(() => step(k + 1), 16); return; }
-          let mPrev = 0; const mDur = 260 + Math.random() * 120;
+          const mDur = 260 + Math.random() * 120;
           const mStep = (j) => {
             if (version !== actionVersion) { finish(); return; }
             const u = Math.min(1, (j * 16) / mDur);
             const e2 = 1 - Math.pow(1 - u, 2.2);
-            const dm = e2 * momTotal - mPrev; mPrev = e2 * momTotal;
-            if (dm) { try { window.scrollBy(0, dm); } catch (e) {} }
             const fy = yB - dir * e2 * drift;
             arrowEl.style.transform = "translate(" + gx + "px, " + fy + "px)";
             visual = { x: gx, y: fy };
             if (u < 1) { setTimeout(() => mStep(j + 1), 16); return; }
             last = { x, y: fy };
-            let bPrev = 0;
-            const bStep = (h) => {
-              if (version !== actionVersion) { finish(); return; }
-              const w = Math.min(1, (h * 16) / 160);
-              const bs = Math.sin(w * Math.PI) * (-dir) * 9;
-              const db = bs - bPrev; bPrev = bs;
-              if (db) { try { window.scrollBy(0, db); } catch (e) {} }
-              if (w < 1) { setTimeout(() => bStep(h + 1), 16); return; }
-              finish();
-            };
-            bStep(0);
+            finish();
           };
           mStep(0);
         };
@@ -251,8 +243,8 @@
     peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
     seed(x, y) { ensure(); if (moving) return; last = { x: Number(x) || last.x, y: Number(y) || last.y }; visual = { x: last.x, y: last.y }; arrowEl.style.transition = "none"; arrowEl.style.transform = "translate(" + last.x + "px, " + last.y + "px)"; arrowEl.style.opacity = "1"; },
     status() {},
-    hide() {},
-    idle() {}
+    hide() { this.cancel(); if (host) host.style.opacity = '0'; },
+    idle() { this.hide(); }
   };
 
   ensure();

@@ -28,9 +28,9 @@ function Log($m) { $log.Add($m); Write-Output $m }
 # ---------- whitelist ----------
 $DesktopFiles = @(
   'guide.html','ai-cursor.py','app.ico','app-mark.png','arena-fab-a.png','arena-preload.cjs',
-  'control-box.html','control-glow.html','controls-preload.cjs','controls.html',
+  'control-box.html','control-glow.html','control-session.cjs','controls-preload.cjs','controls.html',
   'divider-preload.cjs','divider.html','ext-mcp-bridge.cjs',
-  'mail.mjs','main.cjs','mcp-manager.cjs','package.json',
+  'mail.mjs','main.cjs','mcp-manager.cjs','windows-control-visual.py','package.json',
   'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs',
   'relay-agents.cjs','renderer.js','shell.css','shell.html','sidebar-preload.cjs',
   'sidebar.html','toast-preload.cjs','toast.html','windowdots-preload.cjs',

@@ -14,6 +14,7 @@ import { log } from "./util.mjs";
 import { identifyReference } from "./fingerprint/reference-adapter.mjs";
 import { NUMERIC_REPLY_TIMEOUT_MS, readyDelay, probeDelay, cardDelay } from "./fingerprint/timing.mjs";
 import { abortable } from "./manual-gate.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const MAX_ROUNDS = 500;
 const MAX_KEEP = 40;
@@ -94,14 +95,15 @@ export class Harvester {
   async start({ count = 1, fingerprintRounds = 3, intervalMs = 3000, targetModel = "", targetModels = [], targetMode = "any", renameMatched = false, untilTarget = false } = {}) {
     if (this.state.running) return { ok: false, error: "harvest already running" };
     if (!this.archiveDir) return { ok: false, error: "ARENA_ARCHIVE_DIR 未设置，无法写入归档" };
-    const total = Math.max(0, Math.min(MAX_ROUNDS, Number(count) || 0));
+    untilTarget = untilTarget === true;
+    const total = Math.max(0, Math.min(MAX_ROUNDS, Math.floor(Number(count) || 0)));
     if (!total && !untilTarget) return { ok: false, error: "次数必须大于 0" };
     const targets=[...new Set([...String(targetModel).split(/[,，;；\n]+/), ...(Array.isArray(targetModels)?targetModels:[])].map(s=>String(s).trim()).filter(Boolean))].slice(0,58);
-    untilTarget=untilTarget===true;
     if(untilTarget&&!targets.length)return {ok:false,error:"持续抽取前请至少选择一个目标模型"};
     const probeCount = Number(fingerprintRounds);
     if (![1, 2, 3].includes(probeCount)) return { ok: false, error: "指纹轮数须为1、2或3" };
     this.abortController = new AbortController();
+    this.consecutiveFails = 0;
 
     Object.assign(this.state, {
       running: true,
@@ -134,6 +136,8 @@ export class Harvester {
         this.state.running = false;
         this.state.finishedAt = Date.now();
         this.state.current = null;
+        this.currentPage = null;
+        this.waitingForHuman = false;
       });
 
     return { ok: true, total: untilTarget ? null : total, untilTarget };
@@ -164,136 +168,140 @@ export class Harvester {
 
     // 实时盯防：评价弹窗「一出现就点掉」，不等轮次结束。放在独立循环里，
     // 抽卡全程每 1 秒检查一次，弹窗出现即点；抽卡结束自动停。
-    let watchStopped = false;
+    let watchBusy = false;
     const watchTimer = setInterval(async () => {
-      if (watchStopped || this.state.stopRequested) return;
-      const done = await this.#dismissReviewPanel(page).catch(() => false);
-      if (done) log.info("harvest", "watch auto-dismiss", { at: Date.now() });
+      if (watchBusy || this.state.stopRequested) return;
+      watchBusy = true;
+      try {
+        const done = await this.#dismissReviewPanel(page);
+        if (done) log.info("harvest", "watch auto-dismiss", { at: Date.now() });
+      } finally { watchBusy = false; }
     }, 1000);
     if (watchTimer.unref) watchTimer.unref();
 
-    for (let i = 1; i <= total; i++) {
-      if (this.state.stopRequested) break;
-      const round = { index: i, startedAt: Date.now(), sessionId: null, model: null, ok: false, error: null };
-      this.state.current = { index: i, phase: "创建会话" };
-      this.#push(round);
+    try {
+      for (let i = 1; i <= total; i++) {
+        if (this.state.stopRequested) break;
+        const round = { index: i, startedAt: Date.now(), sessionId: null, model: null, ok: false, error: null };
+        this.state.current = { index: i, phase: "创建会话" };
+        this.#push(round);
 
-      try {
-        const challenges = generateChallenges(fingerprintRounds, []);
-        const prompt = challenges[0].prompt;
-        const progress = completed => {
-          this.state.current = { index: i, phase: `数字指纹第 ${completed + 1}/${fingerprintRounds} 轮（答案上限${Math.round(NUMERIC_REPLY_TIMEOUT_MS / 1000)}秒，验证等待120秒，成功即继续）`, sessionId: round.sessionId };
-        };
-        this.waitingForHuman = true;
-        const state = await this.bridge.createAgentSession(page, prompt, {
-          waitForHuman: true,
-          signal: this.abortController.signal,
-          readyDelayMs: this.timing.readyDelay(),
-          onPhase: phase => { this.state.current = { index: i, phase: `第1/${fingerprintRounds}轮：${phase}` }; },
-        });
-        round.sessionId = state.id;
-        progress(0);
-        const first = await abortable(this.bridge.readLatestTurn(page, {
-          ...state, plainTextProbe: true, numericFreshSession: true, readBudgetMs: NUMERIC_REPLY_TIMEOUT_MS, marker: "",
-        }),this.abortController.signal);
-        if (first.errorText) throw new Error(first.errorText);
-        const result = await this.identify({ challenges, firstText: first.text || "",
-          onProgress: progress,
-          betweenProbes: async completed => {
-            const delay = this.timing.probeDelay();
-            this.state.current = { index: i, phase: `第${completed}轮已完成，间隔 ${(delay / 1000).toFixed(1)} 秒后继续`, sessionId: state.id };
-            // The review panel ("此任务成功了吗?") pops after every turn; dismiss
-            // it right here so it never sits on screen between probes.
-            await this.#dismissReviewPanel(page);
-            const end = Date.now() + delay;
-            while (Date.now() < end) {
-              if (this.state.stopRequested) throw new Error("已请求停止");
-              await new Promise(r => setTimeout(r, Math.min(250, end - Date.now())));
-            }
-            progress(completed);
-          },
-          ask: async text => {
-            if (this.state.stopRequested) throw new Error("已请求停止，未完成指纹识别");
-            const payload = await this.bridge.converse(state.id,
-              { messages: [{ role: "user", content: text }] },
-              { injectMcp: false, account: credential, accountEmail: credential.email, purpose: "harvest", turnMarker: false, numericProbe: true, signal: this.abortController.signal });
-            return payload?.choices?.[0]?.message?.content || "";
-          },
-        });
-        this.waitingForHuman = false;
-        const model = result.model;
-        round.via = "numeric-fingerprint-estimate";
-        round.fingerprintRounds = fingerprintRounds;
-        round.confidence = result.confidence;
-        round.nearMiss = result.nearMiss;
-        round.probeError = result.reason;
-        if (model && this.state.targetModels.includes(model)) {
-          round.targetHit = true;
-          if(!this.state.matchedTargets.includes(model))this.state.matchedTargets.push(model);
-          this.state.targetHit=this.state.targetMode==='any'||this.state.targetModels.every(m=>this.state.matchedTargets.includes(m));
-          if(this.state.targetHit)this.state.stopRequested=true;
-        }
-        if(model && this.state.renameMatched){
-          try{round.renamed=await renameConversation(page,state.id,'[指纹推测] '+model);}
-          catch(error){round.renameError=String(error.message||error);log.warn('harvest','rename skipped',{sessionId:state.id});}
-        }
-        // Archive before judging the probe: the session exists either way,
-        // and an unscorable one must land as 未识别 so it can be 补标 or
-        // archived later instead of vanishing. A "failed" probe still
-        // throws below, so the round counts against the circuit breaker.
-        const record = appendEntry(this.archiveDir, {
-          sessionId: state.id,
-          model: model || "",
-          url: `https://arena.ai/agent/${state.id}`,
-          email: credential.email,
-          prompt,
-          effort: null,
-        });
+        try {
+          const challenges = generateChallenges(fingerprintRounds, []);
+          const prompt = challenges[0].prompt;
+          const progress = completed => {
+            this.state.current = { index: i, phase: `数字指纹第 ${completed + 1}/${fingerprintRounds} 轮（答案上限${Math.round(NUMERIC_REPLY_TIMEOUT_MS / 1000)}秒，验证等待120秒，成功即继续）`, sessionId: round.sessionId };
+          };
+          this.waitingForHuman = true;
+          const state = await this.bridge.createAgentSession(page, prompt, {
+            waitForHuman: true,
+            signal: this.abortController.signal,
+            readyDelayMs: this.timing.readyDelay(),
+            onPhase: phase => { this.state.current = { index: i, phase: `第1/${fingerprintRounds}轮：${phase}` }; },
+          });
+          round.sessionId = state.id;
+          progress(0);
+          const first = await abortable(this.bridge.readLatestTurn(page, {
+            ...state, plainTextProbe: true, numericFreshSession: true, readBudgetMs: NUMERIC_REPLY_TIMEOUT_MS, marker: "",
+          }),this.abortController.signal);
+          if (first.errorText) throw new Error(first.errorText);
+          const result = await this.identify({ challenges, firstText: first.text || "",
+            onProgress: progress,
+            betweenProbes: async completed => {
+              const delay = this.timing.probeDelay();
+              this.state.current = { index: i, phase: `第${completed}轮已完成，间隔 ${(delay / 1000).toFixed(1)} 秒后继续`, sessionId: state.id };
+              // The review panel ("此任务成功了吗?") pops after every turn; dismiss
+              // it right here so it never sits on screen between probes.
+              await this.#dismissReviewPanel(page);
+              const end = Date.now() + delay;
+              while (Date.now() < end) {
+                if (this.state.stopRequested) throw new Error("已请求停止");
+                await new Promise(r => setTimeout(r, Math.min(250, end - Date.now())));
+              }
+              progress(completed);
+            },
+            ask: async text => {
+              if (this.state.stopRequested) throw new Error("已请求停止，未完成指纹识别");
+              const payload = await this.bridge.converse(state.id,
+                { messages: [{ role: "user", content: text }] },
+                { injectMcp: false, account: credential, accountEmail: credential.email, purpose: "harvest", turnMarker: false, numericProbe: true, signal: this.abortController.signal });
+              return payload?.choices?.[0]?.message?.content || "";
+            },
+          });
+          this.waitingForHuman = false;
+          const model = result.model;
+          round.via = "numeric-fingerprint-estimate";
+          round.fingerprintRounds = fingerprintRounds;
+          round.confidence = result.confidence;
+          round.nearMiss = result.nearMiss;
+          round.probeError = result.reason;
+          if (model && this.state.targetModels.includes(model)) {
+            round.targetHit = true;
+            if(!this.state.matchedTargets.includes(model))this.state.matchedTargets.push(model);
+            this.state.targetHit=this.state.targetMode==='any'||this.state.targetModels.every(m=>this.state.matchedTargets.includes(m));
+            if(this.state.targetHit)this.state.stopRequested=true;
+          }
+          if(model && this.state.renameMatched){
+            try{round.renamed=await renameConversation(page,state.id,'[指纹推测] '+model);}
+            catch(error){round.renameError=String(error.message||error);log.warn('harvest','rename skipped',{sessionId:state.id});}
+          }
+          // Archive before judging the probe: the session exists either way,
+          // and an unscorable one must land as 未识别 so it can be 补标 or
+          // archived later instead of vanishing. A "failed" probe still
+          // throws below, so the round counts against the circuit breaker.
+          const record = appendEntry(this.archiveDir, {
+            sessionId: state.id,
+            model: model || "",
+            url: `https://arena.ai/agent/${state.id}`,
+            email: credential.email,
+            prompt,
+            effort: null,
+          });
 
-        round.model = record.Model;
-        if (result.status === "failed") throw new Error(result.reason || "数字指纹未取得有效答案");
-        round.ok = true;
-        this.state.ok += 1;
-        this.consecutiveFails = 0;
-        log.info("harvest", "round ok", { index: i, sessionId: state.id, model: record.Model });
-      } catch (error) {
-        this.waitingForHuman = false;
-        round.error = error?.message || String(error);
-        this.state.failed += 1;
-        this.state.lastError = round.error;
-        // A user stop / abort always wins, breaker or not.
-        if (this.state.stopRequested || /已请求停止|verification not completed|recaptcha|验证未完成/i.test(round.error)) {
-          log.error("harvest", "round aborted by stop", { index: i });
-          break;
+          round.model = record.Model;
+          if (result.status === "failed") throw new Error(result.reason || "数字指纹未取得有效答案");
+          round.ok = true;
+          this.state.ok += 1;
+          this.consecutiveFails = 0;
+          log.info("harvest", "round ok", { index: i, sessionId: state.id, model: record.Model });
+        } catch (error) {
+          this.waitingForHuman = false;
+          round.error = error?.message || String(error);
+          this.state.failed += 1;
+          this.state.lastError = round.error;
+          // A user stop / abort always wins, breaker or not.
+          if (this.state.stopRequested || /已请求停止|verification not completed|recaptcha|验证未完成/i.test(round.error)) {
+            log.error("harvest", "round aborted by stop", { index: i });
+            break;
+          }
+          // Treat every failure as transient: log one line, keep drawing. The
+          // breaker only trips after CONSECUTIVE_FAIL_LIMIT failures in a row —
+          // that means the session/page/network is actually down.
+          this.consecutiveFails = (this.consecutiveFails || 0) + 1;
+          log.error("harvest", "round failed", { index: i, error: round.error, consecutiveFails: this.consecutiveFails });
+          if (this.consecutiveFails >= CONSECUTIVE_FAIL_LIMIT) {
+            this.state.lastError = `连续 ${this.consecutiveFails} 轮失败，已自动停止（最后错误：${round.error}）`;
+            this.state.stopRequested = true;
+            log.error("harvest", "circuit breaker tripped", { consecutiveFails: this.consecutiveFails });
+            break;
+          }
+          this.state.current = { index: i, phase: `本轮失败，继续下一张（连续失败 ${this.consecutiveFails}/${CONSECUTIVE_FAIL_LIMIT}）` };
+        } finally {
+          round.ms = Date.now() - round.startedAt;
+          this.state.done += 1;
         }
-        // Treat every failure as transient: log one line, keep drawing. The
-        // breaker only trips after CONSECUTIVE_FAIL_LIMIT failures in a row —
-        // that means the session/page/network is actually down.
-        this.consecutiveFails = (this.consecutiveFails || 0) + 1;
-        log.error("harvest", "round failed", { index: i, error: round.error, consecutiveFails: this.consecutiveFails });
-        if (this.consecutiveFails >= CONSECUTIVE_FAIL_LIMIT) {
-          this.state.lastError = `连续 ${this.consecutiveFails} 轮失败，已自动停止（最后错误：${round.error}）`;
-          this.state.stopRequested = true;
-          log.error("harvest", "circuit breaker tripped", { consecutiveFails: this.consecutiveFails });
-          break;
+
+        if (i < total && intervalMs && !this.state.stopRequested) {
+          const delay = this.timing.cardDelay(intervalMs);
+          this.state.current = { index: i, phase: `间隔 ${(delay / 1000).toFixed(1)} 秒后抽下一张卡` };
+          await this.#dismissReviewPanel(page);
+          try { await sleep(delay, undefined, { signal: this.abortController.signal }); }
+          catch (error) { if (this.state.stopRequested) break; throw error; }
         }
-        this.state.current = { index: i, phase: `本轮失败，继续下一张（连续失败 ${this.consecutiveFails}/${CONSECUTIVE_FAIL_LIMIT}）` };
-      } finally {
-        round.ms = Date.now() - round.startedAt;
-        this.state.done += 1;
       }
 
-      if (i < total && intervalMs && !this.state.stopRequested) {
-        const delay = this.timing.cardDelay(intervalMs);
-        this.state.current = { index: i, phase: `间隔 ${(delay / 1000).toFixed(1)} 秒后抽下一张卡` };
-        await this.#dismissReviewPanel(page);
-        await new Promise((r) => setTimeout(r, delay));
-      }
-    }
-
-    // 抽卡结束：最后再点掉一次评价弹窗，避免残留在官网页面上
-    await this.#dismissReviewPanel(page).catch(() => false);
-    watchStopped = true;
-    clearInterval(watchTimer);
+      // 抽卡结束：最后再点掉一次评价弹窗，避免残留在官网页面上
+      await this.#dismissReviewPanel(page).catch(() => false);
+    } finally { clearInterval(watchTimer); }
   }
 }

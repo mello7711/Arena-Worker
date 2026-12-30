@@ -45,9 +45,9 @@ function trace(message){fs.appendFileSync(path.join(DATA,'desktop-shell.log'),ne
 trace('process started');
 const mcpManager=new McpManager({dataDir:DATA,runtimeDir:path.join(__dirname,'mcp-runtime'),log:m=>trace('mcp: '+m)});
 
-let controlActivityCount=0;
-let capsuleWin=null,capsuleCount=0,capsuleTimer=null,capsuleResolve=null,glowWin=null,glowTimer=null;
+let capsuleWin=null,capsuleResolve=null,glowWin=null,glowTimer=null;
 function showCapsule(danger,tool,summary,coord){try{
+ if(!danger&&capsuleResolve)return;
  const wa=screen.getPrimaryDisplay().workArea;
  const w=Math.min(danger?1000:440,Math.max(260,wa.width-16));
  const bounds={width:w,height:72,x:Math.max(wa.x+8,Math.min(wa.x+wa.width-w-8,wa.x+Math.round((wa.width-w)/2))),y:wa.y+8};
@@ -55,11 +55,11 @@ function showCapsule(danger,tool,summary,coord){try{
   capsuleWin=new BrowserWindow({width:w,height:72,minWidth:w,minHeight:72,maxWidth:w,maxHeight:72,resizable:false,movable:false,maximizable:false,minimizable:false,useContentSize:true,x:bounds.x,y:bounds.y,frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,alwaysOnTop:true,skipTaskbar:true,focusable:!!danger,show:false,webPreferences:{nodeIntegration:true,contextIsolation:false,backgroundThrottling:false}});capsuleWin.webContents.setZoomFactor(1);
   capsuleWin.setAlwaysOnTop(true,'screen-saver');capsuleWin.loadFile(path.join(__dirname,'control-box.html'));}
  else{capsuleWin.setMinimumSize(w,72);capsuleWin.setMaximumSize(w,72);capsuleWin.setBounds(bounds);}
- const send=()=>{try{capsuleWin.setBounds(bounds);capsuleWin.webContents.send('capsule',{danger:!!danger,tool:tool||'',summary:summary||'',coord:coord||''});capsuleWin.show();capsuleWin.moveTop();capsuleWin.setBounds(bounds);trace('capsule bounds '+JSON.stringify(capsuleWin.getBounds())+' workArea '+JSON.stringify(wa));capsuleWin.webContents.invalidate();}catch{}};
+ const target=capsuleWin;
+ const send=()=>{try{if(capsuleWin!==target||target.isDestroyed())return;capsuleWin.setBounds(bounds);capsuleWin.webContents.send('capsule',{danger:!!danger,tool:tool||'',summary:summary||'',coord:coord||''});capsuleWin.show();capsuleWin.moveTop();capsuleWin.setBounds(bounds);trace('capsule bounds '+JSON.stringify(capsuleWin.getBounds())+' workArea '+JSON.stringify(wa));capsuleWin.webContents.invalidate();}catch{}};
  if(capsuleWin.webContents.isLoading())capsuleWin.webContents.once('did-finish-load',send);else send();
  }catch(e){trace('capsule failed '+e.message);}}
 function destroyCapsule(){if(capsuleWin&&!capsuleWin.isDestroyed())capsuleWin.destroy();capsuleWin=null;}
-function hideCapsuleSoon(){clearTimeout(capsuleTimer);capsuleTimer=setTimeout(()=>{if(capsuleCount<=0&&!capsuleResolve)destroyCapsule();},4200);}
 ipcMain.on('capsule-approve',(e,ok)=>{if(capsuleResolve){const r=capsuleResolve;capsuleResolve=null;destroyCapsule();r(!!ok);}});
 function showGlow(){try{
  if(!glowWin||glowWin.isDestroyed()){
@@ -67,23 +67,28 @@ function showGlow(){try{
   glowWin=new BrowserWindow({width:Math.round(wa.width),height:Math.round(wa.height),x:Math.round(wa.x),y:Math.round(wa.y),frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,alwaysOnTop:true,skipTaskbar:true,focusable:false,resizable:false,movable:false,show:false,webPreferences:{nodeIntegration:false,contextIsolation:true,backgroundThrottling:false}});
   glowWin.setAlwaysOnTop(true,'screen-saver');glowWin.setIgnoreMouseEvents(true);glowWin.loadFile(path.join(__dirname,'control-glow.html'));
  }else{const wa=screen.getPrimaryDisplay().bounds;glowWin.setBounds({width:Math.round(wa.width),height:Math.round(wa.height),x:Math.round(wa.x),y:Math.round(wa.y)});}
- const show=()=>{try{glowWin.showInactive();glowWin.moveTop();}catch{}};
+ const target=glowWin,epoch=mcpManager.controlSession.epoch;
+ const show=()=>{try{if(glowWin!==target||!mcpManager.controlSession.owner||mcpManager.controlSession.epoch!==epoch)return;glowWin.showInactive();glowWin.moveTop();}catch{}};
  if(glowWin.webContents.isLoading())glowWin.webContents.once('did-finish-load',show);else show();
  clearTimeout(glowTimer);
  glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},4200);
 }catch(e){trace('glow failed '+e.message);}}
 mcpManager.activityHandler=({phase,tool,args})=>{
- if(phase==='start'){controlActivityCount++;showGlow();clearTimeout(glowTimer);}
- else{controlActivityCount=Math.max(0,controlActivityCount-1);if(controlActivityCount===0){clearTimeout(glowTimer);glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},10000);}}
+ if(phase==='release'){
+  clearTimeout(glowTimer);
+  if(glowWin&&!glowWin.isDestroyed())glowWin.hide();
+  if(!capsuleResolve)destroyCapsule();
+  return;
+ }
+ if(phase==='start'){showGlow();clearTimeout(glowTimer);}
  if(/^browser_/.test(String(tool||'')))return;
  if(phase==='start'){
-  capsuleCount++;
   let coord='';
   const loc=args&&(args.loc||args.from_loc);
   if(Array.isArray(loc)&&loc.length>=2)coord=loc[0]+','+loc[1];
   else if(args&&typeof args.x==='number'&&typeof args.y==='number')coord=args.x+','+args.y;
   showCapsule(false,tool,'',coord);
- }else{capsuleCount=Math.max(0,capsuleCount-1);if(capsuleCount===0)hideCapsuleSoon();}
+ }
 };
 mcpManager.approveHandler=async({tool,summary,scope})=>{return await new Promise(resolve=>{capsuleResolve=resolve;showCapsule(true,tool,String(summary||'').slice(0,120));setTimeout(()=>{if(capsuleResolve===resolve){capsuleResolve=null;destroyCapsule();resolve(false);}},60000);});};
 // Hardware acceleration enabled (without WebContentsView borderRadius clipping).
@@ -1316,17 +1321,6 @@ function pelicanSleep(ms){return new Promise(w=>setTimeout(w,ms));}
 async function pelicanSleepOrStop(ms){const end=Date.now()+ms;while(Date.now()<end){if(pelicanAuto.stop)return false;await pelicanSleep(Math.min(1000,end-Date.now()));}return !pelicanAuto.stop;}
 function pelicanSessionIdFromUrl(url){const m=String(url||'').match(/\/agent\/([a-f0-9-]{36})/i);return m?m[1]:'';}
 function pelicanArenaUrl(){return arena&&!arena.webContents.isDestroyed()?arena.webContents.getURL()||'':'';}
-async function pelicanWaitSessionId(timeoutMs,notId){
-  const end=Date.now()+timeoutMs;
-  while(Date.now()<end){
-    if(pelicanAuto.stop)return '';
-    const sid=pelicanSessionIdFromUrl(pelicanArenaUrl());
-    if(sid&&sid!==notId)return sid;
-    await pelicanSleep(2000);
-  }
-  const finalSid=pelicanSessionIdFromUrl(pelicanArenaUrl());
-  return finalSid&&finalSid!==notId?finalSid:'';
-}
 async function pelicanNewSession(){
   if(!arena||arena.webContents.isDestroyed())throw Error('右侧 Arena 网页未加载');
   currentView='arena';layout();

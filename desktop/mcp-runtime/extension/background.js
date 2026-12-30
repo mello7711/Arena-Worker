@@ -2,7 +2,7 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "10";
+const BRIDGE_VERSION = "18";
 const GROUP_NAME = "Arena ▸ 自动";
 const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
 const GROUP_COLOR = "purple";
@@ -19,9 +19,9 @@ function setBadge(on) {
 function connect() {
   if (ws && ws.readyState <= 1) return;
   try { ws = new WebSocket("ws://127.0.0.1:" + PORT + "/ext"); } catch (e) { schedule(); return; }
-  ws.onopen = () => { retry = 0; setBadge(true); send({ t: "hello", agent: "arena-bridge", v: Number(BRIDGE_VERSION), browser: /Edg\//.test(navigator.userAgent) ? "edge" : "chrome" }); };
+  ws.onopen = async () => { retry = 0; await arenaReleaseAll(true); setBadge(true); send({ t: "hello", agent: "arena-bridge", v: Number(BRIDGE_VERSION), browser: /Edg\//.test(navigator.userAgent) ? "edge" : "chrome" }); };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } handle(m); };
-  ws.onclose = () => { ws = null; setBadge(false); schedule(); };
+  ws.onclose = () => { ws = null; setBadge(false); arenaReleaseAll().catch(() => {}); schedule(); };
   ws.onerror = () => { try { ws.close(); } catch (e) {} };
 }
 function schedule() { setTimeout(connect, Math.min(8000, 400 * ++retry)); }
@@ -289,8 +289,6 @@ function pageKernel(sel, act, txt, key, opt) {
     if (act === "scroll") {
       const px = Number(txt) || 600;
       if (!sel || sel === "window" || sel === "page") {
-        // 光标手势已认领 px 并在页面里平滑滚动 → 不再瞬移
-        if (window.__arenaScrollClaim === px) { window.__arenaScrollClaim = 0; return R(true, { scrollY: Math.round(window.scrollY), scrollH: document.body ? document.body.scrollHeight : 0, note: "smooth-scroll-by-cursor-gesture" }); }
         const y0 = window.scrollY;
         window.scrollBy(0, px);
         if (Math.abs(window.scrollY - y0) < 1) {
@@ -459,34 +457,73 @@ async function cursorCall(tabId, method, selector, label) {
     });
     const cres = r && r[0] && r[0].result;
     if (cres && typeof cres === "object" && isFinite(cres.x) && isFinite(cres.y)) { try { arenaCursorLast.set(Number(tabId), { x: cres.x, y: cres.y }); } catch (e) {} }
-    return !!cres;
+    return cres || false;
   } catch (e) { return false; }
 }
 
-function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
-_arenaBgRevCheck(6);
+// Only remove this legacy style; browser control no longer hides the human pointer.
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();
 const arenaCursorLast = new Map();
 const arenaCursorTabs = new Set();
+const arenaHumanTabs = new Map();
+let arenaControlEpoch = 0;
 async function arenaSetCursorVisible(tid, visible) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [visible], func: (v) => { const h = document.getElementById("arena-cursor-host"); if (h) { h.style.display = ""; h.style.transition = v ? "none" : "opacity 180ms ease-out"; h.style.opacity = v ? "1" : "0"; } } });
+    // Remove styles injected by older bridge versions; a page-owned style can
+    // be restored by its watchdog even when the extension process disappears.
+    try { await chrome.scripting.removeCSS({ target: { tabId: tid, allFrames: true }, css: ARENA_HIDE_POINTER_CSS }); } catch {}
+    await chrome.scripting.executeScript({ target: { tabId: tid, allFrames: true }, world: "ISOLATED", args: [visible], func: (v) => {
+      let lease = window.__arenaPointerLease;
+      if (!v && !lease && !document.getElementById('arena-cursor-host') && !document.getElementById('arena-hide-pointer-style')) return;
+      if (!lease || lease.version !== 5) {
+        lease?.restore?.();
+        lease = window.__arenaPointerLease = { version: 5, active: false, deadline: 0, timer: null, humanUntil: 0 };
+        lease.restore = (immediate = true) => {
+          lease.active = false; clearTimeout(lease.timer);
+          document.getElementById('arena-hide-pointer-style')?.remove();
+          window.__arenaCursor?.cancel?.();
+          for (const host of document.querySelectorAll('#arena-cursor-host')) { host.style.transition = immediate ? 'none' : 'opacity 180ms ease-out'; host.style.opacity = '0'; }
+        };
+        const human = event => {
+          if (!event.isTrusted || (!lease.active && Date.now() > lease.humanUntil)) return;
+          if (event.type === 'pointermove') return;
+          const automated = window.__arenaAutomatedPointer;
+          if (event.type.startsWith('pointer') && automated && Date.now() < automated.until && Math.abs(event.clientX - automated.x) < 2 && Math.abs(event.clientY - automated.y) < 2) return;
+          if (event.type === 'wheel' && Date.now() < (window.__arenaCdpWheelUntil || 0)) return;
+          const active = lease.active;
+          lease.humanUntil = Date.now() + 2500;
+          lease.restore();
+          try { chrome.runtime.sendMessage({ t: active ? 'arena-control-interrupted' : 'arena-control-human-activity' }).catch(() => {}); } catch {}
+        };
+        for (const name of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.addEventListener(name, human, { capture: true, passive: true });
+        document.addEventListener('visibilitychange', () => { if (lease.active && Date.now() >= lease.deadline) lease.restore(); });
+      }
+      if (!v) { lease.restore(false); return; }
+      if (window === window.top && !document.getElementById('arena-cursor-host')) { lease.restore(); return; }
+      // Browser automation owns only its virtual pointer; keep the human pointer visible.
+      document.getElementById('arena-hide-pointer-style')?.remove();
+      lease.active = true; lease.deadline = Date.now() + 2500;
+      clearTimeout(lease.timer); lease.timer = setTimeout(() => lease.restore(), 2500);
+      const host = document.getElementById('arena-cursor-host');
+      if (host) { host.style.display = ''; host.style.transition = 'none'; host.style.opacity = '1'; }
+    } });
+    return true;
   } catch (e) {}
+  return false;
 }
 async function arenaTouchCursor(tabId, method, selector, label) {
   if (tabId == null) return;
   const tid = Number(tabId);
-  try { await chrome.scripting.insertCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }); } catch (e) {}
   arenaCursorTabs.add(tid);
   clearTimeout(arenaPointerTimers.get(tid));
   arenaPointerTimers.delete(tid);
-  await cursorInject(tid);
-  await arenaSetCursorVisible(tid, true);
+  if (!await cursorInject(tid)) { arenaCursorTabs.delete(tid); await arenaSetCursorVisible(tid, false); return; }
+  if (!await arenaSetCursorVisible(tid, true)) { arenaCursorTabs.delete(tid); return; }
   const _seed = arenaCursorLast.get(tid);
   if (_seed) { try { await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [_seed.x, _seed.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {} }
-  await cursorCall(tid, method || "point", selector || "", label || "");
+  return await cursorCall(tid, method || "point", selector || "", label || "");
   // End-of-action restoration is scheduled separately for each tab.
 }
 function arenaCursorBegin(tabId) {
@@ -507,8 +544,7 @@ function arenaCursorRelease(tabId) {
   arenaPointerTimers.set(tid, setTimeout(() => {
     arenaPointerTimers.delete(tid);
     arenaCursorTabs.delete(tid);
-    chrome.scripting.removeCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }).catch(() => {});
-    arenaSetCursorVisible(tid, false);
+    arenaSetCursorVisible(tid, false).catch(() => {});
   }, 10000));
 }
 chrome.tabs.onUpdated.addListener(async (tid2, info) => {
@@ -521,59 +557,46 @@ chrome.tabs.onUpdated.addListener(async (tid2, info) => {
     } catch (e) {}
   }
 });
-chrome.tabs.onRemoved.addListener(tid=>{clearTimeout(arenaPointerTimers.get(tid));arenaPointerTimers.delete(tid);arenaPointerActivities.delete(tid);});
-// 等页面里的滚动手势完整跑完再返回（连续滚动永不互相打断）；页面没报告手势（旧光标/受限页）则立即放行
-async function arenaWaitScrollGesture(tabId, timeoutMs) {
-  const tid = Number(tabId);
-  if (!tid) return;
-  const t0 = Date.now();
-  for (;;) {
-    let st = null;
-    try {
-      const r = await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", func: () => { const g = window.__arenaScrollGesture; return g ? { claim: g.claim, done: g.done } : null; } });
-      st = (r && r[0] && r[0].result) || null;
-    } catch (e) { return; }
-    if (!st || st.done) return;
-    if (Date.now() - t0 > (timeoutMs || 5000)) return;
-    await new Promise((r2) => setTimeout(r2, 120));
-  }
+chrome.tabs.onRemoved.addListener(tid=>{clearTimeout(arenaPointerTimers.get(tid));arenaPointerTimers.delete(tid);arenaPointerActivities.delete(tid);arenaCursorTabs.delete(tid);arenaCursorLast.delete(tid);arenaHumanTabs.delete(tid);});
+async function arenaReleaseAll(includeLegacy = false) {
+  arenaControlEpoch++;
+  const tabs = new Set(arenaCursorTabs);
+  if (includeLegacy) { try { for (const tab of await chrome.tabs.query({})) if (Number.isInteger(tab.id)) tabs.add(tab.id); } catch {} }
+  // After an extension reload Chrome can retain this extension's old CDP session.
+  // detach only succeeds for our own debugger; another debugger is left intact.
+  if (includeLegacy) await Promise.all([...tabs].map(tid => chrome.debugger.detach({tabId:tid}).catch(() => {})));
+  for (const timer of arenaPointerTimers.values()) clearTimeout(timer);
+  arenaPointerTimers.clear(); arenaPointerActivities.clear(); arenaCursorTabs.clear();
+  await Promise.all([...tabs].map(tid => arenaSetCursorVisible(tid, false)));
 }
+setInterval(() => { for (const tid of arenaCursorTabs) arenaSetCursorVisible(tid, true).catch(() => {}); }, 1000);
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (!sender.tab) return;
+  const tid = sender.tab.id;
+  if (message?.t === 'arena-control-human-activity' && Date.now() - (arenaHumanTabs.get(tid) || 0) < 3000) {
+    arenaHumanTabs.set(tid, Date.now()); send({ t: 'control.interrupted' }); return;
+  }
+  if (message?.t !== 'arena-control-interrupted' || !arenaCursorTabs.has(tid)) return;
+  arenaHumanTabs.set(tid, Date.now());
+  arenaReleaseAll().catch(() => {});
+  send({ t: 'control.interrupted' });
+});
 async function pageScrollY(tabId) {
   try { const r = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => Math.round(window.scrollY || 0) }); return (r && r[0] && r[0].result) || 0; } catch (e) { return 0; }
 }
-// 不透明页：文档不可滚 + 穿透 shadow 后也找不到可滚容器（内容藏在关闭式 shadow 里，JS 摸不到）
-async function isOpaquePage(tabId) {
-  try {
-    const r = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => {
-      try {
-        if (document.documentElement.scrollHeight > innerHeight + 2 || (window.scrollY || 0) > 0) return false;
-        let found = false;
-        (function walk(n, d) {
-          if (found || !n || d > 12) return;
-          let els = []; try { els = n.querySelectorAll("*"); } catch (e) { return; }
-          els.forEach(function (e) {
-            if (found) return;
-            try { if (e.scrollHeight > e.clientHeight + 2 && /(auto|scroll|overlay)/.test(getComputedStyle(e).overflowY)) found = true; } catch (x) {}
-            if (e.shadowRoot) walk(e.shadowRoot, d + 1);
-          });
-        })(document, 0);
-        return !found;
-      } catch (e) { return true; }
-    } });
-    return !!((r && r[0] && r[0].result));
-  } catch (e) { return false; }
-}
-// CDP 真实滚轮：唯一能驱动关闭式 shadow 内容的合法输入通道（分步发,近似丝滑）
-async function cdpWheelScroll(tabId, px) {
+// 原生滚轮交给浏览器命中滚动容器，兼容普通页面和 Shadow DOM。
+async function cdpWheelScroll(tabId, px, epoch) {
   const target = { tabId: Number(tabId) };
   let attached = false;
   try { await chrome.debugger.attach(target, "1.3"); attached = true; } catch (e) { return { ok: false, error: "attach失败:" + String((e && e.message) || e) }; }
   try {
+    await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: 'ISOLATED', func: () => { window.__arenaCdpWheelUntil = Date.now() + 2000; } });
     const vp = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => ({ w: innerWidth, h: innerHeight }) });
     const v = (vp && vp[0] && vp[0].result) || { w: 1280, h: 800 };
     const steps = 28;
     const per = px / steps;
     for (let i = 0; i < steps; i++) {
+      if (epoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
       await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseWheel", x: Math.round(v.w * 0.5), y: Math.round(v.h * 0.55), deltaX: 0, deltaY: per });
       await new Promise((r2) => setTimeout(r2, 16));
     }
@@ -586,18 +609,14 @@ async function act(d) {
   if (a !== "eval" && a !== "upload" && a !== "batch") {
     if (a === "scroll" && !d.selector) {
       const px0 = Number(d.text) || 600;
-      // 不透明页（Bewly 等改造页：无可滚容器、内容在关闭式 shadow）→ CDP 真实滚轮驱动页面，光标手势并发做视觉
-      if (await isOpaquePage(d.tabId)) {
-        const touchP = arenaTouchCursor(d.tabId, "swipe", "", String(px0)).catch(() => {});
-        const rr = await cdpWheelScroll(d.tabId, px0);
-        try { await touchP; } catch (e) {}
-        if (!rr.ok) throw new Error("滚动失败（CDP）: " + rr.error);
-        return { scrollY: await pageScrollY(d.tabId), note: "cdp-wheel-scroll" };
-      }
-      await arenaTouchCursor(d.tabId, "swipe", "", String(px0));
-      await arenaWaitScrollGesture(d.tabId);
+      const touch = arenaTouchCursor(d.tabId, "swipe", "", String(px0)).catch(() => {});
+      const result = await cdpWheelScroll(d.tabId, px0, d._arenaEpoch);
+      await touch;
+      if (!result.ok) throw new Error("滚动失败（CDP）: " + result.error);
+      return { scrollY: await pageScrollY(d.tabId), note: "cdp-wheel-scroll" };
     } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); }
   }
+  if (d._arenaEpoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
   if (a === "batch") {
     await cursorInject(d.tabId);
     await cursorCall(d.tabId, "status", "", "批量执行中");
@@ -630,6 +649,7 @@ async function act(d) {
     if (typeof files === "string") files = [files];
     return await uploadFile(d.tabId, d.selector || "input[type=file]", files);
   }
+  if (d._arenaEpoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
   const all = await runAllFrames(d.tabId, pageKernel, [d.selector || "", a, d.text || "", d.key || "", null], "ISOLATED");
   const out = all.result;
   if (!out) throw new Error(all.error || "页面无返回（可能是 chrome:// 等受限页面，或页面未加载完成）");
@@ -720,15 +740,46 @@ async function listTabs() {
   }));
 }
 
-const CURSOR_ACTIONS = new Set(["navigate", "act", "read"]);
+async function nativePointer(d) {
+  const tabId = Number(d.tabId), epoch = d._arenaEpoch;
+  const viewport = await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => ({width:innerWidth,height:innerHeight}) });
+  const size = viewport[0]?.result;
+  if (!size || !Number.isFinite(d.x) || !Number.isFinite(d.y) || d.x < 0 || d.y < 0 || d.x >= size.width || d.y >= size.height) throw new Error('Pointer coordinates are outside the viewport');
+  if (!['move','click'].includes(d.type) || !['auto','straight','arc'].includes(d.path)) throw new Error('Invalid pointer operation');
+  const moved = await arenaTouchCursor(tabId, 'pointAt', '', JSON.stringify(d));
+  await new Promise(resolve => setTimeout(resolve, Math.min(520, moved?.duration || 200) + 20));
+  if (epoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
+  if (d.type === 'move') return {type:d.type,x:d.x,y:d.y,path:d.path,transport:'page-virtual-pointer'};
+  const target = {tabId};let attached = false,pressed = false;
+  const mark = async () => chrome.scripting.executeScript({target:{tabId,allFrames:true},world:'ISOLATED',args:[d.x,d.y],func:(x,y)=>{window.__arenaAutomatedPointer={x,y,until:Date.now()+250};}});
+  try {
+    await mark();
+    await chrome.debugger.attach(target, '1.3');attached = true;
+    await mark();
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', {type:'mouseMoved',x:d.x,y:d.y});
+    if (epoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
+    await mark();pressed = true;
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', {type:'mousePressed',x:d.x,y:d.y,button:'left',clickCount:1});
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', {type:'mouseReleased',x:d.x,y:d.y,button:'left',clickCount:1});pressed = false;
+    await cursorCall(tabId, 'feedbackAt', '', JSON.stringify(d));
+    return {type:d.type,x:d.x,y:d.y,path:d.path,transport:'cdp-input'};
+  } finally {
+    if (pressed) { try { await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{type:'mouseReleased',x:d.x,y:d.y,button:'left',clickCount:1}); } catch {} }
+    if (attached) { try { await chrome.debugger.detach(target); } catch {} }
+  }
+}
+const CURSOR_ACTIONS = new Set(["navigate", "act", "read", "pointer"]);
 async function handle(m) {
   const d = m.cmd || {};
+  if (CURSOR_ACTIONS.has(m.action)) d._arenaEpoch = arenaControlEpoch;
   if (CURSOR_ACTIONS.has(m.action)) arenaCursorBegin(d.tabId);
   try {
     let out = null;
     switch (m.action) {
       case "ping": out = "pong"; break;
       case "version": out = BRIDGE_VERSION; break;
+      case "control.release": await arenaReleaseAll(); out = true; break;
+      case "pointer": out = await nativePointer(d); break;
       case "reload": reply(m, true, "reloading"); setTimeout(() => chrome.runtime.reload(), 300); return;
       case "tabs.list": out = await listTabs(); break;
       case "tabs.new": {
@@ -782,6 +833,7 @@ async function handle(m) {
       case "shot": out = await shot(Number(d.tabId)); break;
       default: throw new Error("unknown action: " + m.action);
     }
+    if (d._arenaEpoch !== undefined && d._arenaEpoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');
     reply(m, true, out);
   } catch (e) { reply(m, false, null, String((e && e.message) || e)); }
   finally { if (CURSOR_ACTIONS.has(m.action)) arenaCursorRelease(d.tabId); }

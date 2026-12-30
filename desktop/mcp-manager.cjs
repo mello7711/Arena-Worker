@@ -11,6 +11,8 @@ const net = require('node:net');
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
+const { ControlSession } = require('./control-session.cjs');
+const BROWSER_BRIDGE_VERSION = 18;
 const DEFAULT_SETTINGS = {
   gatewayPort: 18800,
   windowsPort: 8765,
@@ -31,11 +33,17 @@ const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3
 const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0, session: 0, '24h': 86400e3 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
 function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器也触发活动钩子；main 按浏览器/桌面分别选择蓝光和胶囊
+function needsControlSession(name, args) {
+  if (name === 'ControlStatus') return false;
+  if (name === 'browser_status' || (name === 'browser_tabs' && (!args?.action || args.action === 'list'))) return false;
+  return isCapsuleTool(name) || name === 'App';
+}
 const BROWSER_TOOLS = [
   { name: 'browser_status', description: '查看浏览器扩展连接状态', inputSchema: { type: 'object', properties: {} } },
   { name: 'browser_tabs', description: '列出/新建/切换/关闭/分组真实浏览器标签页。action: list | new | activate | close | group。activate 携带 tabId，将目标标签及其浏览器窗口切到前台，适合需要看见操作的任务；new 新开后台标签并自动加入 Arena 标签组；incognito:true 开无痕窗口，需扩展无痕权限；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'activate', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
   { name: 'browser_navigate', description: '在我已登录的真实浏览器打开指定 URL：带 tabId 在该标签打开，不带则新开标签并自动加入 Arena 标签组', inputSchema: { type: 'object', properties: { url: { type: 'string' }, tabId: { type: 'number' } }, required: ['url'] } },
-  { name: 'browser_click', description: '按 CSS 选择器或 text=文案点击页面元素', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' } }, required: ['selector'] } },
+  { name: 'browser_move', description: '在浏览器视口内移动光标并悬停，不移动 Windows 系统鼠标。x/y 为网页 CSS 像素；path 可选 auto、straight（直线）、arc（弧线）', inputSchema: { type: 'object', properties: { tabId: { type: 'integer' }, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 }, path: { type: 'string', enum: ['auto','straight','arc'] } }, required: ['tabId','x','y'] } },
+  { name: 'browser_click', description: '按 CSS/text=选择器点击，或提供 tabId+x+y 按视口 CSS 坐标真实点击（支持封闭 Shadow 页面）。两种方式二选一', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 }, path: { type: 'string', enum: ['auto','straight','arc'] } }, anyOf: [{ required: ['selector'] },{ required: ['tabId','x','y'] }] } },
   { name: 'browser_type', description: '向输入框输入文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, text: { type: 'string' } }, required: ['selector', 'text'] } },
   { name: 'browser_press_key', description: '在当前焦点元素上按键', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, key: { type: 'string' } }, required: ['key'] } },
   { name: 'browser_scroll', description: '滚动页面', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, pixels: { type: 'number' } } } },
@@ -102,6 +110,10 @@ class McpManager {
       this.audit = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     } catch {}
     this.approveHandler = null; this.activityHandler = null; // main 注入胶囊 start/end    // main.cjs 注入：async ({tool,summary}) => bool
+    this.controlSession = new ControlSession({
+      cleanup: (kind, reason) => this._releaseControlOwner(kind, reason),
+      released: (kind, reason) => { try { this.activityHandler?.({ phase: 'release', kind, reason }); } catch {} },
+    });
     this.wantRunning = false;
     this.gateway = null;
     this.gatewayReady = false;
@@ -340,6 +352,66 @@ class McpManager {
       PYTHONUTF8: '1',
     };
   }
+  _windowsControl(release = false) {
+    const data = JSON.stringify({ jsonrpc: '2.0', id: 'arena-control', method: 'tools/call', params: { name: 'ControlStatus', arguments: { release } } });
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port: this.settings.windowsPort, path: '/mcp', method: 'POST', headers: {
+        Authorization: 'Bearer ' + this.internalToken, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Content-Length': Buffer.byteLength(data),
+      } }, response => {
+        let raw = '';
+        response.on('data', chunk => { raw += chunk; if (raw.length > 131072) request.destroy(new Error('Invalid control response')); });
+        response.on('error', reject);
+        response.on('end', () => {
+          try {
+            if (response.statusCode !== 200) throw new Error('Control service HTTP ' + response.statusCode);
+            const line = raw.split(/\r?\n/).find(v => v.startsWith('data:'));
+            const reply = JSON.parse(line ? line.slice(5).trim() : raw);
+            if (reply.error || reply.result?.isError) throw new Error('Control service rejected release');
+            const result = reply.result;
+            const state = result?.structuredContent || JSON.parse(result?.content?.find(v => v.type === 'text')?.text || '{}');
+            if (!state.state) throw new Error('Control status missing');
+            if (release && state.state === 'ai') throw new Error('Desktop control was not released');
+            resolve(state);
+          } catch (error) { reject(error); }
+        });
+      });
+      request.setTimeout(2500, () => request.destroy(new Error('Control service timeout')));
+      request.on('error', reject); request.end(data);
+    });
+  }
+  async _releaseControlOwner(kind) {
+    clearInterval(this._controlPoll); this._controlPoll = null;
+    if (kind === 'desktop') {
+      if (this.windowsReady) await this._windowsControl(true);
+      else await this._restoreDesktopPointer();
+    } else if (this.extReady) {
+      await this._sendExt('control.release', {}, 4000);
+    } else {
+      // Each page also has its own lease watchdog when its extension disappears.
+      await sleep(3000);
+    }
+  }
+  _restoreDesktopPointer() {
+    const root = path.join(this.runtimeDir, 'python');
+    const folder = fs.readdirSync(root).find(name => name.startsWith('cpython-') && fs.existsSync(path.join(root, name, 'python.exe')));
+    if (!folder) return Promise.reject(new Error('Python runtime unavailable for pointer recovery'));
+    return new Promise((resolve, reject) => {
+      execFile(path.join(root, folder, 'python.exe'), [path.join(__dirname, 'ai-cursor.py'), '--restore'], { windowsHide: true, timeout: 4000 }, error => error ? reject(error) : resolve());
+    });
+  }
+  _watchControlInput() {
+    if (this._controlPoll) return;
+    this._controlPoll = setInterval(async () => {
+      if (this._controlProbeBusy || this.controlSession.owner !== 'desktop' || !this.windowsReady) return;
+      this._controlProbeBusy = true;
+      try {
+        const status = await this._windowsControl(false);
+        if (['user', 'takeover_pending', 'unavailable'].includes(status.state)) await this.controlSession.release('human-or-fault', true);
+      } catch (error) { this.log('control status unavailable: ' + error.message); }
+      finally { this._controlProbeBusy = false; }
+    }, 350);
+    this._controlPoll.unref?.();
+  }
   async _waitPort(port, timeoutMs = 30000, child = null) {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
@@ -401,16 +473,19 @@ class McpManager {
           this.extSocket = socket; this.extReady = true; this.extInfo = msg.agent || 'browser'; this.extBrowser = (msg.browser === 'edge' || msg.browser === 'chrome') ? msg.browser : (socket._arenaBrowser || null);
           for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展重连，请求已取消')); }
           this._extPending.clear();
-          if(msg.v!==10 && !this.extVersionChecked){
+          if(Number(msg.v)!==BROWSER_BRIDGE_VERSION && !this.extVersionChecked){
             this.extVersionChecked=true;
             this._sendExt('version').then(v=>{
-              if(this.extSocket===socket&&String(v)!=='10')return this._sendExt('reload');
+              if(this.extSocket===socket&&Number(v)!==BROWSER_BRIDGE_VERSION)return this._sendExt('reload');
             }).catch(()=>{});
           }
-          if(!this._extReloadNudged){this._extReloadNudged=true;setTimeout(()=>{if(this.extSocket===socket&&!socket.destroyed)this._sendExt('reload').catch(()=>{});},2000);}
           continue;
         }
         if(this.extSocket!==socket)continue;
+        if (msg.t === 'control.interrupted') {
+          this.controlSession?.release('human-input', true).catch(error => this.log('control release failed: ' + error.message));
+          continue;
+        }
         const p = this._extPending.get(msg.id);
         if (p) {
           this._extPending.delete(msg.id); clearTimeout(p.timer);
@@ -421,6 +496,7 @@ class McpManager {
     socket.on('close', () => {
       if(this.extSocket!==socket)return;
       { this.extSocket = null; this.extReady = false; this.extInfo = null; this.extBrowser = null; }
+      if (this.controlSession?.owner === 'browser') this.controlSession.release('extension-disconnected', true).catch(error => this.log('control release failed: ' + error.message));
       for (const [id, p] of this._extPending) { clearTimeout(p.timer); p.reject(new Error('扩展已断开')); }
       this._extPending.clear();
     });
@@ -465,6 +541,11 @@ class McpManager {
       await this._sendExt('navigate', { tabId: Number(tabId), url: a.url }, 45000);
       const text = await this._sendExt('read', { tabId: Number(tabId) }).catch(() => '');
       return '### Page\n- URL: ' + a.url + '\n- tabId: ' + tabId + '\n### Text\n' + this._fmtOut(text).slice(0, 4000);
+    }
+    if (name === 'browser_move' || (name === 'browser_click' && (a.x !== undefined || a.y !== undefined))) {
+      if (a.selector || !Number.isInteger(a.tabId) || a.tabId <= 0 || !Number.isFinite(a.x) || !Number.isFinite(a.y) || a.x < 0 || a.y < 0) throw new Error('Provide tabId and valid viewport x/y coordinates without a selector');
+      if (a.path !== undefined && !['auto','straight','arc'].includes(a.path)) throw new Error('Invalid pointer path');
+      return '### Ran\n' + this._fmtOut(await this._sendExt('pointer', { tabId: a.tabId, type: name === 'browser_click' ? 'click' : 'move', x: a.x, y: a.y, path: a.path || 'auto' }));
     }
     if (name === 'browser_click') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'click', tabId: a.tabId, selector: a.selector }));
     if (name === 'browser_type') return '### Ran\n' + this._fmtOut(await this._sendExt('act', { action: 'type', tabId: a.tabId, selector: a.selector, text: a.text }));
@@ -529,6 +610,16 @@ class McpManager {
     res.end(payload);
   }
   async _handleGateway(req, res) {
+    let finishControl = null;
+    let controlFailed = false;
+    let requestId = null;
+    let controlCancelled = false;
+    const onDisconnect = () => {
+      if (res.writableFinished) return;
+      controlCancelled = true;
+      if (finishControl) this.controlSession.release('client-disconnected', true).catch(error => this.log('control release failed: ' + error.message));
+    };
+    res.once('close', onDisconnect);
     try {
       const u = new URL(req.url || '/', 'http://127.0.0.1');
       if (u.pathname === '/health') {
@@ -557,6 +648,7 @@ class McpManager {
       const rawBody = Buffer.concat(chunks);
       let body = {};
       try { body = JSON.parse(rawBody.toString('utf8') || '{}'); } catch {}
+      requestId = body.id ?? null;
       const isToolCall = body.method === 'tools/call';
       const toolName = isToolCall && body.params ? body.params.name : null;
       const toolArgs = isToolCall && body.params ? body.params.arguments : null;
@@ -567,8 +659,15 @@ class McpManager {
           return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: verdict.reason } });
         }
         var approvedFlag = verdict.approved;
+        if (toolName === 'ControlStatus' && toolArgs?.release) await this.controlSession.release('explicit-release', true);
+        if (needsControlSession(toolName, toolArgs)) {
+          const kind = isBrowser ? 'browser' : 'desktop';
+          finishControl = await this.controlSession.acquire(kind, () => controlCancelled || res.destroyed);
+          if (!this._authRecord(req)) throw new Error('Authorization expired while waiting for control');
+          this._watchControlInput();
+        }
         const activity = this.activityHandler;
-        if (isCapsuleTool(toolName) && activity) {
+        if (finishControl && activity) {
           let ended = false;
           const endActivity = () => {
             if (ended) return;
@@ -598,8 +697,9 @@ class McpManager {
             this._audit({ tool: toolName, result: 'ok', approved: approvedFlag });
             return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }] } });
           } catch (e) {
+            controlFailed = true;
             this._audit({ tool: toolName, result: 'error: ' + String(e.message || e).slice(0, 160), approved: approvedFlag });
-            return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ERROR: ' + String(e.message || e) }] } });
+            return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { isError: true, content: [{ type: 'text', text: 'ERROR: ' + String(e.message || e) }] } });
           }
         }
         if (body.method === 'notifications/initialized') { res.writeHead(202); return res.end(); }
@@ -614,9 +714,13 @@ class McpManager {
       else delete headers.authorization;
       delete headers['x-api-key'];
       headers['content-length'] = String(rawBody.length);
+      await new Promise(resolveUpstream => {
       const upstream = http.request({
         host: '127.0.0.1', port: backendPort, method: req.method, path: rest + u.search, headers,
       }, (up) => {
+        if ((up.statusCode || 502) >= 400) controlFailed = true;
+        up.once('error', error => { controlFailed = true; res.destroy(error); });
+        up.once('aborted', () => { controlFailed = true; res.destroy(); });
         const outHeaders = { ...up.headers };
         delete outHeaders['transfer-encoding'];
         delete outHeaders.connection;
@@ -627,19 +731,34 @@ class McpManager {
         });
       });
       upstream.on('error', (err) => {
+        controlFailed = true;
         if (isToolCall) this._audit({ tool: toolName, result: 'upstream error: ' + err.message, approved: approvedFlag });
         if (!res.headersSent) {
           res.writeHead(502, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'upstream unavailable: ' + err.message }));
         } else { try { res.end(); } catch {} }
+        resolveUpstream();
       });
+      upstream.once('close', resolveUpstream);
+      res.once('close', () => { if (!res.writableFinished) upstream.destroy(); });
       req.on('aborted', () => { try { upstream.destroy(); } catch {} });
       upstream.end(rawBody);
+      });
     } catch (error) {
+      controlFailed = true;
       try {
+        if (error.code === 'USER_CONTROL' && requestId !== null && !res.headersSent) {
+          return this._sendSse(res, { jsonrpc: '2.0', id: requestId, result: { isError: true, content: [{ type: 'text', text: error.message }] } });
+        }
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: String(error.message || error) }));
       } catch {}
+    } finally {
+      if (finishControl && controlFailed) {
+        try { await this.controlSession.release('tool-failed'); }
+        catch (error) { this.log('control failure cleanup failed: ' + error.message); }
+      }
+      finishControl?.();
     }
   }
   _compLog(kind, event, detail) { this.log('[comp:' + kind + '] ' + event + (detail ? ' ' + detail : '')); }
@@ -773,17 +892,28 @@ class McpManager {
     return true;
   }
   _patchWindowsMcp() {
+    let patched=0;
     try {
       const root=path.join(this.runtimeDir,'cache','archive-v0');
-      const stack=[root]; let patched=0;
+      const stack=[root];
       while(stack.length){ const dir=stack.pop(); let ents=[]; try{ents=fs.readdirSync(dir,{withFileTypes:true});}catch{continue;}
         for(const e of ents){ const p=path.join(dir,e.name); if(e.isDirectory()){stack.push(p);continue;}
           if(e.name!=='service.py'||!p.includes('windows_mcp')) continue;
+          if (path.basename(path.dirname(p)) !== 'desktop') continue;
           const aiCursor=path.join(path.dirname(p),'ai_cursor.py');
           const aiSrc=path.join(__dirname,'ai-cursor.py');
           if(fs.existsSync(aiSrc)){const want=fs.readFileSync(aiSrc,'utf8'); if(!fs.existsSync(aiCursor)||fs.readFileSync(aiCursor,'utf8')!==want){fs.writeFileSync(aiCursor,want); patched++;}}
-          // 旧蓝色 overlay/consent 模块无引用，彻底删，防重建后复活
-          for(const dead of ['control_overlay.py','control_overlay_art.py','flash_overlay.py','control_consent.py','overlay_bitmap.py']){const dp=path.join(path.dirname(p),dead); if(fs.existsSync(dp)){fs.rmSync(dp,{force:true}); patched++;}}
+          // Fresh installations use the same visuals, retaining upstream ownership,
+          // consent and health checks. Never delete upstream control modules.
+          const adapter = fs.readFileSync(path.join(__dirname, 'windows-control-visual.py'), 'utf8');
+          const adapterFile = path.join(path.dirname(p), 'arena_visual.py');
+          if (!fs.existsSync(adapterFile) || fs.readFileSync(adapterFile, 'utf8') !== adapter) { fs.writeFileSync(adapterFile, adapter); patched++; }
+          const entry = path.join(path.dirname(path.dirname(p)), '__main__.py');
+          if (fs.existsSync(entry)) {
+            const before = fs.readFileSync(entry, 'utf8');
+            const after = before.replace('from windows_mcp.desktop import control_overlay', 'from windows_mcp.desktop import arena_visual as control_overlay');
+            if (after !== before) { fs.writeFileSync(entry, after); patched++; }
+          }
           let t=fs.readFileSync(p,'utf8'); const o=t;
           t=t.split('uia.Click(x, y)').join('uia.Click(x, y, waitTime=0.05)');
           t=t.split('uia.RightClick(x, y)').join('uia.RightClick(x, y, waitTime=0.05)');
@@ -803,10 +933,9 @@ class McpManager {
           t=t.split('cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)').join('cx + round((x - cx) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2) + (-(y - cy)) * 0.07 * (1 if (cx + cy + x + y) % 2 else -1) * 4 * (step / steps) * (1 - step / steps)), cy + round((y - cy) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2) + (x - cx) * 0.07 * (1 if (cx + cy + x + y) % 2 else -1) * 4 * (step / steps) * (1 - step / steps))');
           t=t.split('uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)').join('uia.SetCursorPos(cx + round((x - cx) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2) + (-(y - cy)) * 0.07 * (1 if (cx + cy + x + y) % 2 else -1) * 4 * (step / steps) * (1 - step / steps)), cy + round((y - cy) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2) + (x - cx) * 0.07 * (1 if (cx + cy + x + y) % 2 else -1) * 4 * (step / steps) * (1 - step / steps)))');
           if(t!==o){fs.writeFileSync(p,t);patched++;} } }
-        // 已彻底删除 Windows-MCP 的 control_overlay / control_consent / flash_overlay 模块（见包内 __main__.py、service.py），
-        // 不再运行时打补丁；顶部胶囊和高危红胶囊由桌面壳负责。
       if(patched) this._compLog('windows','click/drag wait patched',String(patched));
     } catch(e){ this._compLog('windows','click patch failed',String(e.message||e)); }
+    return patched;
   }
   async startWindowsMcp() {
     if (this.windows && this.windows.exitCode === null) {
@@ -824,7 +953,7 @@ class McpManager {
     if (!portFree) { const e = new Error('电脑操作端口 ' + this.settings.windowsPort + ' 被其他程序占用（不是 Arena 的进程，未误杀）'); this._compFail('windows', e); throw e; }
     this._patchWindowsMcp(); const out = this._openLog(this._logFile('windows-mcp.log'));
     const args = ['tool', 'run', 'windows-mcp', 'serve', '--transport', 'streamable-http', '--host', '127.0.0.1',
-      '--port', String(this.settings.windowsPort), '--auth-key', this.internalToken, '--language', 'zh-CN', '--stateless-http', '--control']; // 同意框由 [control] consent_countdown_seconds=0 关闭，蓝色横幅由 _patchWindowsMcp() 置空
+      '--port', String(this.settings.windowsPort), '--auth-key', this.internalToken, '--language', 'zh-CN', '--stateless-http', '--control', '--control-idle-timeout', '2'];
     const child = spawn(uv, args, { cwd: this.runtimeDir, env: this._uvEnv(), windowsHide: true, stdio: ['ignore', out, out] });
     this.windows = child;
     this._windowsStartedAt = Date.now();
@@ -833,6 +962,7 @@ class McpManager {
     child.on('exit', (code) => {
       if (this.windows === child) {
         this.windowsReady = false; this.windows = null;
+        if (this.controlSession.owner === 'desktop') this.controlSession.release('desktop-service-exited', true).catch(error => this.log('pointer recovery failed: ' + error.message));
         this._compFail('windows', new Error('windows-mcp exited ' + code));
         if (this.wantRunning && !this._stopping) this._scheduleRestart('windows');
       }
@@ -847,6 +977,12 @@ class McpManager {
       throw e;
     }
     this.windowsReady = true;
+    // On a fresh install uv resolves the package only after its first launch.
+    // Restart once if that resolution just introduced files needing the adapter.
+    if (this._patchWindowsMcp() > 0) {
+      await this._killChild('windows');
+      return this.startWindowsMcp();
+    }
     this._compOk('windows');
   }
   async startBrowserBridge() { this.browserReady = true; }
@@ -1361,6 +1497,9 @@ class McpManager {
     this._stopping = true;
     this.wantRunning = false;
     this._stopWatchdog();
+    try { await this.controlSession.release('shutdown', true); }
+    catch (error) { this.log('control shutdown release failed: ' + error.message); }
+    clearInterval(this._controlPoll); this._controlPoll = null;
     for (const k of Object.keys(this._comp)) { this._comp[k].state = 'stopped'; this._comp[k].streak = 0; }
     this.log('stopAll: stopping all components' + (opts.closeGateway ? ' + gateway' : ''));
     if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = null; }

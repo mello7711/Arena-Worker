@@ -245,14 +245,24 @@ class AiPointer:
         self._visible = False
         self._stop = threading.Event()
         self._ready = threading.Event()
+        self._shown = threading.Event()
+        self._heartbeat = time.monotonic()
         self._hwnd = None
         self._proc = WNDPROC(self._wndproc)
         self._thread = threading.Thread(target=self._run, name="ai-pointer", daemon=True)
         self._thread.start()
         self._ready.wait(2.0)
 
-    def set_visible(self, visible: bool) -> None:
+    def set_visible(self, visible: bool) -> bool:
+        if not visible:
+            self._shown.clear()
         self._visible = visible
+        return self._shown.wait(0.8) if visible else True
+
+    def healthy(self) -> bool:
+        return (not self._stop.is_set() and self._thread.is_alive()
+                and time.monotonic() - self._heartbeat < 1.5
+                and (not self._visible or self._shown.is_set()))
 
     def close(self) -> None:
         self._visible = False
@@ -311,6 +321,7 @@ class AiPointer:
         shown = False
         last = None
         while not self._stop.is_set():
+            self._heartbeat = time.monotonic()
             while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
@@ -319,6 +330,7 @@ class AiPointer:
                 if not want:
                     user32.ShowWindow(self._hwnd, SW_HIDE)
                     shown = False
+                    self._shown.clear()
                 last = None
             if want:
                 pt = POINT()
@@ -336,6 +348,7 @@ class AiPointer:
                     if not shown:
                         user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
                         shown = True
+                        self._shown.set()
                     last = pos
             time.sleep(0.004)
         user32.ShowWindow(self._hwnd, SW_HIDE)
@@ -351,7 +364,15 @@ class CursorTakeover:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._hidden = False
+        self._generation = -1
+        self._controller = None
         self._pointer: AiPointer | None = None
+        try:
+            from windows_mcp.desktop.control import get_controller
+            self._controller = get_controller()
+            self._controller.set_health_probe(self.healthy)
+        except ImportError:
+            pass
         try:
             restore_system_pointer()
         except Exception:
@@ -362,21 +383,33 @@ class CursorTakeover:
         try:
             want_ai = status.get("state") == "ai"
             with self._lock:
+                generation = status.get("generation", self._generation)
+                if generation < self._generation:
+                    return
+                self._generation = generation
                 if want_ai and (not self._hidden or self._pointer is None or self._pointer._stop.is_set()):
                     if self._pointer is None or self._pointer._stop.is_set():
                         self._pointer = AiPointer()
                     if not self._pointer._ready.is_set() or self._pointer._stop.is_set():
-                        return
+                        raise RuntimeError("AI pointer could not initialize")
                     self._hidden = True
                     hide_system_pointer()
                 elif not want_ai and self._hidden:
                     restore_system_pointer()
                     self._hidden = False
                 if self._pointer is not None:
-                    self._pointer.set_visible(want_ai)
+                    if not self._pointer.set_visible(want_ai):
+                        raise RuntimeError("AI pointer was not shown; refusing input takeover")
+                if want_ai and self._controller is not None:
+                    self._controller.arm_visible(generation)
         except Exception:
             logger.exception("cursor takeover update failed; restoring system pointer")
             self.restore()
+            if self._controller is not None:
+                self._controller.fail_open_with_reason("Arena cursor indicator unavailable")
+
+    def healthy(self) -> bool:
+        return self._pointer is None or self._pointer.healthy()
 
     def restore(self) -> None:
         with self._lock:
@@ -387,3 +420,14 @@ class CursorTakeover:
             finally:
                 if self._pointer is not None:
                     self._pointer.set_visible(False)
+
+    def close(self) -> None:
+        self.restore()
+        if self._pointer is not None:
+            self._pointer.close()
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--restore"]:
+        restore_system_pointer()
