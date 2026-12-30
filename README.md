@@ -1,7 +1,5 @@
 # Arena Worker — Windows 桌面工作台
 
-[English](./README-EN.md) | **中文**
-
 <p align="center"><img src="assets/images/Arena-Worker.png" alt="Arena Worker" width="720"></p>
 
 Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网页界面、本地桥接 API、本地 MCP 网关（浏览器 / Windows / PowerShell 工具），并支持代理池与隧道。适用于模型指纹测试、鹈鹕筛选基准、会话整理和本地 MCP 自动化。
@@ -14,16 +12,24 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 欢迎使用 Arena Worker。它把 Arena 网页、模型筛选、会话整理和本机工具放在一个 Windows 工作台里。先完成一个小任务，再逐步开启需要的功能，会更容易判断是哪一环出了问题。
 
+## 🚧 敬请期待
+
+以下功能仍在开发中，敬请期待：
+
+- **反向代理（反代）功能**
+- **邮箱功能**：批量导入多个账号，并让每个账号环境对应各自的代理
+- **自建服务器功能**
+
 ## 快速查找
 
 - [先用起来](#先用起来)
-- [网络与代理：先检查，再切换](#网络与代理先检查再切换)
+- [网络与代理：先检查，再切换](#网络与代理常见问题)
 - [账号与模型池](#账号与模型池)
-- [鹈鹕测试与指纹测试：配合使用](#鹈鹕测试与指纹测试配合使用)
+- [鹈鹕测试与指纹测试：配合使用](#鹈鹕与指纹测试常见问题)
 - [接力：把本地 AI 的进度带过来](#接力把本地-ai-的进度带过来)
 - [本地 MCP：先设置授权，再连接模型](#本地-mcp先设置授权再连接模型)
 - [浏览器扩展：安装与无痕](#浏览器扩展安装与无痕)
-- [公网隧道：为什么云端模型能连回本机](#公网隧道为什么云端模型能连回本机)
+- [公网隧道：为什么云端模型能连回本机](#公网隧道常见问题)
 - [提交问题时怎样提供信息](#提交问题时怎样提供信息)
 
 ## 先用起来
@@ -310,3 +316,7 @@ Arena Worker 本身基于 **MIT 许可证**。第三方组件保留各自的许�
 
 请通过获取本构建版本的渠道反馈，或在 GitHub 提交 Issue：
 https://github.com/mello7711/Arena-Worker/issues
+
+---
+
+<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>中文</b>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README-JA.md">日本語</a>&nbsp;&nbsp;🌐</p>
