@@ -2,6 +2,8 @@
 
 [English](./README-EN.md) | **中文**
 
+<p align="center"><img src="assets/images/Arena-Worker.png" alt="Arena Worker" width="720"></p>
+
 Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网页界面、本地桥接 API、本地 MCP 网关（浏览器 / Windows / PowerShell 工具），并支持代理池与隧道。适用于模型指纹测试、鹈鹕筛选基准、会话整理和本地 MCP 自动化。
 
 ## 从这里开始
@@ -34,7 +36,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 网络与代理常见问题
 
-<p align="center"><img src="图片/proxy-isolation.png" alt="代理原理" width="480"></p>
+<p align="center"><img src="使用说明/图片/proxy-isolation.png" alt="代理原理" width="480"></p>
 
 ### 抽模型时出现验证、reconnect 或超时，怎么办？
 
@@ -70,7 +72,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 鹈鹕与指纹测试常见问题
 
-<p align="center"><img src="图片/pelican-vs-fingerprint.png" alt="两类测试的区别" width="480"></p>
+<p align="center"><img src="使用说明/图片/pelican-vs-fingerprint.png" alt="两类测试的区别" width="480"></p>
 
 ### 指纹测试是做什么的？
 
@@ -78,7 +80,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ### 指纹抽取怎么操作？
 
-<p align="center"><img src="图片/指纹抽取-界面.png" alt="功能界面" width="320"></p>
+<p align="center"><img src="使用说明/图片/指纹抽取-界面.png" alt="功能界面" width="320"></p>
 
 1. 点击右下角“模型抽取”，选择“指纹抽取”。
 2. 初次建议次数填 1，选择 3 轮进行正式判断；2 轮更快，但信息较少。
@@ -102,7 +104,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ### 鹈鹕抽取怎么操作？
 
-<p align="center"><img src="图片/鹈鹕抽取-界面.png" alt="功能界面" width="320"></p>
+<p align="center"><img src="使用说明/图片/鹈鹕抽取-界面.png" alt="功能界面" width="320"></p>
 
 1. 在“模型抽取”中选择“鹈鹕抽取”，先设 1 次，使用默认提示题进行可比测试。
 2. 选择不评分、静态评分或动画评分。不评分适合自己看图；静态看首帧；动画评分还要收集多帧。自动评分需要配置可用的评委接口，接口额度和费用由提供方决定。
@@ -114,7 +116,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 接力：把本地 AI 的进度带过来
 
-<p align="center"><img src="图片/接力-界面.png" alt="功能界面" width="480"></p>
+<p align="center"><img src="使用说明/图片/接力-界面.png" alt="功能界面" width="480"></p>
 
 1. 打开左侧“接力”，选择需要继续的本地工具与会话。
 2. 查看生成的上下文，确认当前任务、已完成事项和待办准确。发送前检查令牌、路径、私人文件内容等敏感信息。
@@ -123,7 +125,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 本地 MCP：先设置授权，再连接模型
 
-<p align="center"><img src="图片/auth-approval-flow.png" alt="授权和审批流程" width="480"></p>
+<p align="center"><img src="使用说明/图片/auth-approval-flow.png" alt="授权和审批流程" width="480"></p>
 
 ### 运行状态各代表什么？
 
@@ -131,7 +133,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ### 授权时长怎么选？
 
-<p align="center"><img src="图片/授权时长-实拍.png" alt="本地界面实拍" width="680"></p>
+<p align="center"><img src="使用说明/图片/授权时长-实拍.png" alt="本地界面实拍" width="680"></p>
 
 1. 进入本地 MCP 的“授权”。初次使用建议选 15 分钟，熟悉后按任务选择 1 小时、1 天、3 天或 7 天。
 2. “永久”没有自动过期时间，适合自己理解并能管理令牌的长期任务；任务结束仍可主动吊销。
@@ -144,7 +146,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ### 高危审批开启或关闭，分别意味着什么？
 
-<p align="center"><img src="图片/高危审批-实拍.png" alt="本地界面实拍" width="680"></p>
+<p align="center"><img src="使用说明/图片/高危审批-实拍.png" alt="本地界面实拍" width="680"></p>
 
 开启高危审批时，PowerShell、注册表、删除和页面脚本等被识别为高危的工具请求，会在本机弹出警示胶囊。你检查实际命令与目标路径，觉得可以就点允许；看不懂或有风险就点拒绝。60 秒内不点，会自动拒绝。第一次使用，或者不完全熟悉的任务，建议保持开启。
 
@@ -171,7 +173,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ## 浏览器扩展：安装与无痕
 
-<p align="center"><img src="图片/浏览器安装-实拍.png" alt="本地界面实拍" width="680"></p>
+<p align="center"><img src="使用说明/图片/浏览器安装-实拍.png" alt="本地界面实拍" width="680"></p>
 
 1. 在本地 MCP 的“浏览器”页找到 Chrome 或 Edge。已经安装时可用“打开扩展文件夹”定位本地扩展；到浏览器扩展页管理已安装的扩展。未安装时按照安装向导操作。
 2. 打开对应浏览器的扩展管理页。若按钮只打开新标签页，在地址栏输入 chrome://extensions/ 或 edge://extensions/ 并回车。
@@ -185,7 +187,7 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 ### 隧道是怎么让云端模型连回本机的？
 
-<p align="center"><img src="图片/tunnel-flow.png" alt="隧道原理" width="480"></p>
+<p align="center"><img src="使用说明/图片/tunnel-flow.png" alt="隧道原理" width="480"></p>
 
 云端模型访问不到你电脑上的 127.0.0.1，所以需要一个公网入口。这条入口就是隧道：云端请求先到达一个 HTTPS 公网地址，隧道再把它转发到本地 MCP 网关；网关校验令牌后才调用电脑工具，结果沿原路返回模型。
 
