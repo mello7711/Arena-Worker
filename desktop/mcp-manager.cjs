@@ -33,6 +33,16 @@ const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3
 const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
 function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器也触发活动钩子；main 按浏览器/桌面分别选择蓝光和胶囊
+// Arena 网关自有工具：/windows/mcp 下本地实现（不依赖 windows-mcp 后端），tools/list 时合并注入
+const GATEWAY_TOOLS = [
+  { name: 'file_replace', description: '原子文本替换：读文件→计数校验→替换→UTF8 无 BOM 写回（顺带移除既有 BOM）。old 为精确字符串匹配；expectCount 提供时校验出现次数，不符则不写盘；old 已不存在而 new 已存在时返回 already-applied（幂等）。改代码首选，避免整文件重写导致的 BOM/转义/编码污染',
+    inputSchema: { type: 'object', properties: { path: { type: 'string', description: '文件完整路径' }, old: { type: 'string' }, new: { type: 'string' }, expectCount: { type: 'integer', description: '期望替换出现次数，可选' } }, required: ['path', 'old', 'new'] } },
+  { name: 'process_list', description: '列出进程（pid/name/命令行截断300字符），可按名称或命令行子串过滤（不区分大小写）。用于排查端口占用、残留进程',
+    inputSchema: { type: 'object', properties: { filter: { type: 'string', description: '按 Name 或 CommandLine 子串过滤，可选' }, limit: { type: 'integer', description: '最多返回条数，默认 100，上限 500' } } } },
+  { name: 'log_tail', description: '读取日志文件最后 N 行（默认 200，上限 2000；文件超 8MB 只读尾部）。path 支持 %TEMP% 等环境变量展开',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, lines: { type: 'integer', description: '返回行数，默认 200' } }, required: ['path'] } },
+];
+const GATEWAY_TOOL_NAMES = new Set(GATEWAY_TOOLS.map(t => t.name));
 function needsControlSession(name, args) {
   if (name === 'ControlStatus') return false;
   if (name === 'browser_status' || (name === 'browser_tabs' && (!args?.action || args.action === 'list'))) return false;
@@ -346,7 +356,7 @@ class McpManager {
   // 返回 {ok} 或 {ok:false, reason}；需要审批时走 approveHandler
   async _authorizeTool(rec, name, args) {
     if (!name) return { ok: true };
-    if (rec.dirMode === 'folder' && name === 'FileSystem') {
+    if (rec.dirMode === 'folder' && (name === 'FileSystem' || name === 'file_replace')) {
       const paths = extractPaths(args);
       if (!paths.length) return { ok: false, reason: '目录受限授权：FileSystem 必须带明确路径' };
       for (const p of paths) {
@@ -377,6 +387,92 @@ class McpManager {
       return { ok: true, approved: true };
     }
     return { ok: true };
+  }
+  // ---- Arena 网关自有工具实现（this-free，便于单测）----
+  async _callGatewayTool(name, args) {
+    const m = { file_replace: '_gwFileReplace', process_list: '_gwProcessList', log_tail: '_gwLogTail' }[name];
+    if (!m) throw new Error('unknown gateway tool: ' + name);
+    return McpManager.prototype[m](args || {}); // this-free，便于单测与热修
+  }
+  _gwFileReplace(args) {
+    const p = String(args.path || '');
+    const oldStr = typeof args.old === 'string' ? args.old : null;
+    const newStr = typeof args.new === 'string' ? args.new : null;
+    if (!p || oldStr === null || newStr === null) throw new Error('需要 path/old/new 三个参数');
+    if (!oldStr) throw new Error('old 不能为空串');
+    let text = fs.readFileSync(p, 'utf8');
+    const hadBom = text.charCodeAt(0) === 0xFEFF;
+    if (hadBom) text = text.slice(1);
+    const count = text.split(oldStr).length - 1;
+    if (count === 0) {
+      if (text.includes(newStr)) return JSON.stringify({ ok: true, alreadyApplied: true, replaced: 0, bomRemoved: hadBom, newLen: Buffer.byteLength(text, 'utf8') });
+      throw new Error('old 在文件中出现 0 次（未写盘）：' + p);
+    }
+    const ec = Number(args.expectCount);
+    if (Number.isFinite(ec) && ec !== count) throw new Error('出现次数 ' + count + ' 与 expectCount ' + ec + ' 不符（未写盘）：' + p);
+    const out = text.split(oldStr).join(newStr);
+    fs.writeFileSync(p, out, 'utf8'); // Node utf8 = 无 BOM
+    return JSON.stringify({ ok: true, replaced: count, bomRemoved: hadBom, newLen: Buffer.byteLength(out, 'utf8') });
+  }
+  _gwProcessList(args) {
+    const lim = Math.max(1, Math.min(500, Number(args.limit) || 100));
+    const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress -Depth 2';
+    return new Promise((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15000 }, (err, stdout) => {
+        if (err) return resolve(JSON.stringify({ ok: false, error: String(err.message || err), processes: [] }));
+        let arr = [];
+        try { const j = JSON.parse(stdout); arr = Array.isArray(j) ? j : [j]; }
+        catch (e) { return resolve(JSON.stringify({ ok: false, error: 'parse: ' + (e.message || e), raw: String(stdout).slice(0, 400), processes: [] })); }
+        const f = String(args.filter || '').toLowerCase();
+        if (f) arr = arr.filter(x => (String(x.Name || '') + ' ' + String(x.CommandLine || '')).toLowerCase().includes(f));
+        const out = arr.slice(0, lim).map(x => ({ pid: x.ProcessId, name: x.Name, cmd: String(x.CommandLine || '').slice(0, 300) }));
+        resolve(JSON.stringify({ ok: true, total: arr.length, returned: out.length, processes: out }));
+      });
+    });
+  }
+  _gwLogTail(args) {
+    const n = Math.max(1, Math.min(2000, Number(args.lines) || 200));
+    let p = String(args.path || '');
+    if (!p) throw new Error('需要 path');
+    p = p.replace(/%([^%]+)%/g, (m0, k) => (process.env[k] !== undefined ? process.env[k] : m0));
+    let buf;
+    try { buf = fs.readFileSync(p); }
+    catch (e) { return JSON.stringify({ ok: false, path: p, error: String(e.message || e), lines: [] }); }
+    const truncated = buf.length > 8 * 1024 * 1024;
+    if (truncated) buf = buf.slice(buf.length - 8 * 1024 * 1024);
+    const all = buf.toString('utf8').split(/\r?\n/);
+    while (all.length && all[all.length - 1] === '') all.pop();
+    const out = all.slice(-n);
+    return JSON.stringify({ ok: true, path: p, returned: out.length, truncated, lines: out });
+  }
+  // tools/list 转发后端并合并 GATEWAY_TOOLS；任何失败返回 null（调用方原样透传）
+  _windowsToolsMerged(rest, headers, rawBody) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const upstream = http.request({ host: '127.0.0.1', port: this.settings.windowsPort, method: 'POST', path: rest, headers }, (up) => {
+        const chunks = [];
+        up.on('data', (c) => chunks.push(c));
+        up.on('end', () => {
+          try {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const m = raw.match(/^data:\s*(\{.*\})\s*$/m) || raw.match(/^\s*(\{.*\})\s*$/);
+            if (!m) return done(null);
+            const j = JSON.parse(m[1]);
+            const tools = j && j.result && Array.isArray(j.result.tools) ? j.result.tools : null;
+            if (!tools) return done(null);
+            const names = new Set(tools.map(x => x.name));
+            for (const gt of GATEWAY_TOOLS) if (!names.has(gt.name)) tools.push(gt);
+            j.result.tools = tools;
+            done(j);
+          } catch { done(null); }
+        });
+        up.once('error', () => done(null));
+      });
+      upstream.setTimeout(8000, () => { upstream.destroy(); done(null); });
+      upstream.on('error', () => done(null));
+      upstream.end(rawBody);
+    });
   }
   _uvEnv() {
     return {
@@ -745,6 +841,22 @@ class McpManager {
       // 走到这里一定是 /windows/*（/browser/* 上面已全部 return，其他路径 404）
       const backendPort = this.settings.windowsPort;
       const rest = u.pathname.slice('/windows'.length) || '/mcp';
+      // Arena 网关自有工具：本地实现，不打到 windows-mcp 后端
+      if (isToolCall && GATEWAY_TOOL_NAMES.has(toolName)) {
+        try {
+          const text = await this._callGatewayTool(toolName, toolArgs || {});
+          this._audit({ tool: toolName, result: 'ok(gateway)', approved: approvedFlag });
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }] } });
+        } catch (e) {
+          this._audit({ tool: toolName, result: 'error(gateway): ' + String(e.message || e).slice(0, 160), approved: approvedFlag });
+          return this._sendSse(res, { jsonrpc: '2.0', id: body.id, result: { isError: true, content: [{ type: 'text', text: 'ERROR: ' + String(e.message || e) }] } });
+        }
+      }
+      // tools/list：转发后端并合并网关自有工具（合并失败则原样透传）
+      if (body.method === 'tools/list') {
+        const mergedBody = await this._windowsToolsMerged(rest, headers, rawBody);
+        if (mergedBody) return this._sendSse(res, mergedBody);
+      }
       const headers = { ...req.headers };
       headers.host = '127.0.0.1:' + backendPort;
       headers.authorization = 'Bearer ' + this.internalToken;
