@@ -522,7 +522,7 @@ async function act(d) {
       lb = mm ? mm[1] : String(d.selector).replace(/^css=/, "").slice(0, 22);
     }
     await cursorCall(d.tabId, a === "click" ? "click" : (a === "type" ? "type" : "point"), d.selector, (labelMap[a] || a) + (lb ? " " + lb : ""));
-    await new Promise(r => setTimeout(r, 225));
+    await new Promise(r => setTimeout(r, 560));
   }
   if (a === "eval") {
     const r = await smartEval(d.tabId, d.selector || d.text || "1+1");

@@ -15,6 +15,7 @@
 
   let host = null, arrowEl = null, ringEl = null, svgLayer = null;
   let last = { x: innerWidth / 2, y: innerHeight / 2 };
+  let moveRaf = null;
   let actionVersion = 0;
   function after(ms, fn) {
     const version = actionVersion;
@@ -53,11 +54,71 @@
     (document.body || document.documentElement).appendChild(host);
   }
 
+  // 拟人弧线：微弧/S形/大弧随机 + 过冲回落 + 微抖动（模仿真实手腕轨迹）
+  function _humanPath(from, to) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 24) return [to];
+    const kind = Math.random();
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const mids = [];
+    if (kind < 0.45) {            // 微弧
+      const bow = side * dist * (0.06 + Math.random() * 0.10);
+      mids.push({ x: from.x + dx * 0.5 - dy / dist * bow, y: from.y + dy * 0.5 + dx / dist * bow });
+    } else if (kind < 0.75) {     // S 形
+      const b1 = side * dist * (0.10 + Math.random() * 0.14);
+      const b2 = -side * dist * (0.08 + Math.random() * 0.12);
+      mids.push({ x: from.x + dx * 0.33 - dy / dist * b1, y: from.y + dy * 0.33 + dx / dist * b1 });
+      mids.push({ x: from.x + dx * 0.72 - dy / dist * b2, y: from.y + dy * 0.72 + dx / dist * b2 });
+    } else {                      // 大弧
+      const bow = side * dist * (0.16 + Math.random() * 0.16);
+      mids.push({ x: from.x + dx * 0.30 - dy / dist * bow, y: from.y + dy * 0.30 + dx / dist * bow });
+      mids.push({ x: from.x + dx * 0.62 - dy / dist * bow * 0.8, y: from.y + dy * 0.62 + dx / dist * bow * 0.8 });
+    }
+    // 过冲点（5%~12% 超出目标）
+    const over = 0.05 + Math.random() * 0.07;
+    mids.push({ x: to.x + dx * over, y: to.y + dy * over });
+    // Catmull-Rom 采样为密集点列
+    const pts = [{ ...from }, ...mids, { ...to }];
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const seg = Math.max(6, Math.round(dist / 14));
+      for (let j = 1; j <= seg; j++) {
+        const t = j / seg, t2 = t * t, t3 = t2 * t;
+        out.push({
+          x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+          y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+        });
+      }
+    }
+    out.push({ ...to });
+    return out;
+  }
   function moveTo(x, y) {
     ensure();
-    arrowEl.style.transition = `transform ${MOVE_MS}ms cubic-bezier(.22,.61,.36,1)`;
-    arrowEl.style.transform = `translate(${x}px, ${y}px)`;
+    const from = { ...last };
+    const to = { x, y };
+    const pts = _humanPath(from, to);
+    const dist = Math.hypot(to.x - from.x, to.y - from.y);
+    const dur = Math.max(160, Math.min(480, 160 + dist * 0.35));
+    arrowEl.style.transition = "none";
     arrowEl.style.opacity = "1";
+    if (moveRaf) cancelAnimationFrame(moveRaf);
+    const t0 = performance.now();
+    const stepFrame = (now) => {
+      const t = Math.min(1, (now - t0) / dur);
+      const e = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
+      const idx = e * (pts.length - 1);
+      const i = Math.floor(idx);
+      const f = idx - i;
+      const p = pts[i];
+      const q = pts[Math.min(pts.length - 1, i + 1)];
+      arrowEl.style.transform = "translate(" + (p.x + (q.x - p.x) * f) + "px," + (p.y + (q.y - p.y) * f) + "px)";
+      if (t < 1) moveRaf = requestAnimationFrame(stepFrame);
+      else { arrowEl.style.transform = "translate(" + to.x + "px," + to.y + "px)"; moveRaf = null; }
+    };
+    moveRaf = requestAnimationFrame(stepFrame);
     last = { x, y };
   }
 
@@ -94,23 +155,25 @@
       const x = innerWidth / 2;
       const y1 = dy > 0 ? innerHeight * 0.72 : innerHeight * 0.28;
       const y2 = dy > 0 ? innerHeight * 0.28 : innerHeight * 0.72;
+      const t1 = Math.max(160, Math.min(480, 160 + Math.hypot(x - last.x, y1 - last.y) * 0.35));
       moveTo(x, y1);
-      after(MOVE_MS, () => moveTo(x, y2));
+      after(t1, () => moveTo(x, y2));
       return { x, y: y2 };
     },
     point(el) { actionVersion++; const c = center(el); moveTo(c.x, c.y); return c; },
     click(el) {
       actionVersion++;
       const c = center(el);
+      const t = Math.max(160, Math.min(480, 160 + Math.hypot(c.x - last.x, c.y - last.y) * 0.35));
       moveTo(c.x, c.y);
-      after(MOVE_MS, () => {
+      after(t, () => {
         arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(.92)`;
         ripple(c.x, c.y, PURPLE);
       });
-      after(MOVE_MS + 120, () => { arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(1)`; });
+      after(t + 120, () => { arrowEl.style.transform = `translate(${c.x}px, ${c.y}px) scale(1)`; });
       return c;
     },
-    type(el) { actionVersion++; const c = center(el); moveTo(c.x, c.y); ripple(c.x, c.y, GREEN); return c; },
+    type(el) { actionVersion++; const c = center(el); const t = Math.max(160, Math.min(480, 160 + Math.hypot(c.x - last.x, c.y - last.y) * 0.35)); moveTo(c.x, c.y); after(t, () => ripple(c.x, c.y, GREEN)); return c; },
     peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
     status() {},
     hide() {},
