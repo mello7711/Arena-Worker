@@ -78,12 +78,16 @@ export function parseIcalsAces(stdout, file) {
 
 // The ACL as icacls reports it: raw text for parseIcalsAces. `stdio: ignore` for
 // stdin only — a child spawned with a piped stdin hangs on this machine (EBUSY).
-function readAcl(file) {
-  return execFileSync("icacls", [file], {
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-    windowsHide: true,
-  });
+function windowsAcl(script,file){
+  return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,env:{...process.env,ARENA_TEST_ACL_FILE:file}});
+}
+function grantRead(file){
+  windowsAcl("$a=[IO.File]::GetAccessControl($env:ARENA_TEST_ACL_FILE);$s=New-Object Security.Principal.SecurityIdentifier('S-1-5-11');$r=New-Object Security.AccessControl.FileSystemAccessRule($s,'Read','Allow');$a.AddAccessRule($r);[IO.File]::SetAccessControl($env:ARENA_TEST_ACL_FILE,$a)",file);
+}
+function readAcl(file){
+  const raw=windowsAcl("$a=[IO.File]::GetAccessControl($env:ARENA_TEST_ACL_FILE);@($a.GetAccessRules($true,$true,[Security.Principal.NTAccount]))|ForEach-Object{@{name=$_.IdentityReference.Value;full=($_.FileSystemRights -eq 'FullControl');inherited=$_.IsInherited}}|ConvertTo-Json -Compress",file);
+  const result=JSON.parse(raw),rows=Array.isArray(result)?result:[result];
+  return rows.map((r,i)=>(i?' ':file+' ')+r.name+':'+(r.inherited?'(I)':'')+(r.full?'(F)':'(R)')).join('\n');
 }
 
 test("parseIcalsAces: reads the entries and ignores the localized footer", () => {
@@ -131,14 +135,11 @@ test("icaclsFreshFileCommands: reset what Windows put there, cut inheritance, le
 // assumption this module cannot afford. Planted below the way a hand-run
 // `icacls /grant` would leave one.
 test("icaclsFreshFileCommands: a file that already carries a third account ends up with only this one", {
-  skip: process.platform !== "win32" && "Windows 之外的平台没有 ACL 这一层，见上面那条",
+  skip: process.platform !== 'win32' ? 'Windows-only CLI test' : (()=>{try{execFileSync('icacls',['/?'],{stdio:'ignore'});return false;}catch{return 'icacls executable unavailable on this host; owner-only ACL API behavior is tested below';}})(),
 }, () => {
   const file = path.join(tempDir("arena-secret-"), "fresh.txt");
   fs.writeFileSync(file, "");
-  execFileSync("icacls", [file, "/grant", "*S-1-5-11:(R)"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  grantRead(file);
   assert.equal(
     parseIcalsAces(readAcl(file), file).length > 1,
     true,
@@ -164,10 +165,7 @@ test("restrictSecretFile: an explicit grant to a third account does not survive"
 }, () => {
   const file = path.join(tempDir("arena-secret-"), "auth-token.txt");
   fs.writeFileSync(file, "0123456789abcdef");
-  execFileSync("icacls", [file, "/grant", "*S-1-5-11:(R)"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  grantRead(file);
   const planted = parseIcalsAces(readAcl(file), file);
   assert.equal(planted.length > 1, true, "the sample must really carry a third-party entry");
 
@@ -193,10 +191,7 @@ test("restrictSecretFile: a file it cannot replace keeps the ACL — and the sec
   const dir = tempDir("arena-secret-");
   const file = path.join(dir, "auth-token.txt");
   fs.writeFileSync(file, "0123456789abcdef");
-  execFileSync("icacls", [file, "/grant", "*S-1-5-11:(R)"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  grantRead(file);
   const before = parseIcalsAces(readAcl(file), file);
   assert.equal(before.length > 1, true, "the sample must start out wider than owner-only");
 
@@ -231,10 +226,7 @@ test("restrictSecretFile: a large file is tightened like any other", {
   const fd = fs.openSync(file, "w");
   fs.ftruncateSync(fd, 128 * 1024);
   fs.closeSync(fd);
-  execFileSync("icacls", [file, "/grant", "*S-1-5-11:(R)"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  grantRead(file);
 
   restrictSecretFile(file);
 

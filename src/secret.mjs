@@ -167,6 +167,25 @@ function protectFreshFile(file) {
       execFileSync("icacls", args, { windowsHide: true, stdio: "ignore" });
     }
   } catch (error) {
+    // icacls can be unavailable on Windows. Apply and verify the same
+    // owner-only ACL through .NET while the staging file is still empty.
+    try {
+      const script = "$ErrorActionPreference='Stop';" +
+        "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;" +
+        "$requested=New-Object Security.Principal.NTAccount($env:ARENA_ACL_ACCOUNT);" +
+        "if($requested.Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Account identity mismatch'}" +
+        "$acl=New-Object Security.AccessControl.FileSecurity;" +
+        "$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);" +
+        "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow');" +
+        "$acl.AddAccessRule($rule);[IO.File]::SetAccessControl($env:ARENA_ACL_STAGE_FILE,$acl);" +
+        "$check=[IO.File]::GetAccessControl($env:ARENA_ACL_STAGE_FILE);" +
+        "$rules=@($check.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]));" +
+        "if(!$check.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl'){throw 'Owner-only ACL verification failed'}";
+      execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',script], {
+        windowsHide:true,stdio:'ignore',env:{...process.env,ARENA_ACL_STAGE_FILE:file,ARENA_ACL_ACCOUNT:account},
+      });
+      return;
+    } catch { /* Both mechanisms failed. Discard the empty staging file. */ }
     throw Object.assign(
       new Error(`could not make ${file} owner-only (${account}): ${String(error?.message || error)}`),
       { code: "secret_not_restricted" }

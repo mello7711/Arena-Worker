@@ -75,7 +75,13 @@ function writeStore(dataDir, store) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store), "utf8");
-  fs.renameSync(tmp, file);
+  for(let attempt=0;;attempt++){
+    try{fs.renameSync(tmp,file);break;}
+    catch(error){
+      if(process.platform!=='win32'||!['EPERM','EBUSY','EACCES'].includes(error.code)||attempt>=9)throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
+    }
+  }
 }
 
 /**
