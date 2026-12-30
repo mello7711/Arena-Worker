@@ -74,6 +74,8 @@
   function center(el) {
     if (!el) return { x: last.x, y: last.y };
     const r = el.getBoundingClientRect();
+    // 元素未渲染（尺寸为 0）时不能把光标移到 (0,0)，保持在原位置
+    if (!r.width && !r.height) return { x: last.x, y: last.y };
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
