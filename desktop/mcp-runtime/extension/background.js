@@ -462,11 +462,12 @@ async function cursorCall(tabId, method, selector, label) {
 }
 
 function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
-_arenaBgRevCheck(2);
+_arenaBgRevCheck(3);
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();
 const arenaCursorLast = new Map();
+const arenaCursorTabs = new Set();
 async function arenaSetCursorVisible(tid, visible) {
   try {
     await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [visible], func: (v) => { const h = document.getElementById("arena-cursor-host"); if (h) { h.style.display = ""; h.style.transition = v ? "none" : "opacity 180ms ease-out"; h.style.opacity = v ? "1" : "0"; } } });
@@ -476,6 +477,7 @@ async function arenaTouchCursor(tabId, method, selector, label) {
   if (tabId == null) return;
   const tid = Number(tabId);
   try { await chrome.scripting.insertCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }); } catch (e) {}
+  arenaCursorTabs.add(tid);
   clearTimeout(arenaPointerTimers.get(tid));
   arenaPointerTimers.delete(tid);
   await cursorInject(tid);
@@ -502,12 +504,13 @@ function arenaCursorRelease(tabId) {
   clearTimeout(arenaPointerTimers.get(tid));
   arenaPointerTimers.set(tid, setTimeout(() => {
     arenaPointerTimers.delete(tid);
+    arenaCursorTabs.delete(tid);
     chrome.scripting.removeCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }).catch(() => {});
     arenaSetCursorVisible(tid, false);
   }, 10000));
 }
 chrome.tabs.onUpdated.addListener(async (tid2, info) => {
-  if (info.status === "complete" && arenaPointerActivities.has(tid2)) {
+  if (info.status === "complete" && arenaCursorTabs.has(tid2)) {
     try {
       await cursorInject(tid2);
       const sp = arenaCursorLast.get(tid2);
