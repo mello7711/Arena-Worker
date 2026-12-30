@@ -16,26 +16,6 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 
 [宣传片](assets/videos/Arena-Worker-GitHub.mp4)
 
-<p>
-  <img src="assets/images/promo/01.png" width="49%" alt="">
-  <img src="assets/images/promo/02.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/03.png" width="49%" alt="">
-  <img src="assets/images/promo/04.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/05.png" width="49%" alt="">
-  <img src="assets/images/promo/06.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/07.png" width="49%" alt="">
-  <img src="assets/images/promo/08.png" width="49%" alt="">
-</p>
-
 ## 🚀 安装与运行
 
 ### 安装版（推荐）
@@ -70,7 +50,6 @@ start-gui.bat
 ```
 Arena-Worker/
 ├── assets/
-│   ├── images/          # 宣传图与界面截图
 │   └── videos/          # 宣传视频
 ├── bin/                 # 构建、打包与安装器脚本（Setup.cs 等）
 ├── desktop/             # Electron 主进程与 MCP 运行时

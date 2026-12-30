@@ -7,26 +7,6 @@ gateway (browser / Windows / PowerShell tools), proxy pool and tunnels.
 
 [Promotional video](assets/videos/Arena-Worker-GitHub.mp4)
 
-<p>
-  <img src="assets/images/promo/01.png" width="49%" alt="">
-  <img src="assets/images/promo/02.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/03.png" width="49%" alt="">
-  <img src="assets/images/promo/04.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/05.png" width="49%" alt="">
-  <img src="assets/images/promo/06.png" width="49%" alt="">
-</p>
-
-<p>
-  <img src="assets/images/promo/07.png" width="49%" alt="">
-  <img src="assets/images/promo/08.png" width="49%" alt="">
-</p>
-
 ## Run (portable)
 
 Unzip anywhere (Chinese characters and spaces in the path are OK), then run
