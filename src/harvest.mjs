@@ -208,7 +208,7 @@ export class Harvester {
           const result = await this.identify({ challenges, firstText: first.text || "",
             onProgress: progress,
             betweenProbes: async completed => {
-              const delay = this.timing.probeDelay();
+              const delay = this.timing.probeDelay(intervalMs);
               this.state.current = { index: i, phase: `第${completed}轮已完成，间隔 ${(delay / 1000).toFixed(1)} 秒后继续`, sessionId: state.id };
               // The review panel ("此任务成功了吗?") pops after every turn; dismiss
               // it right here so it never sits on screen between probes.

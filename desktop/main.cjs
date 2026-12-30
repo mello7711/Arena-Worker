@@ -1916,7 +1916,7 @@ async function pelicanAutoRun(total,opts={}){
     while(!pelicanAuto.stop&&(infinite||i<total)){
       if(i){
         pelicanAuto.current={phase:'wait',round:i,index:i,total:infinite?null:total};
-        const delay=Math.max(pelicanAuto.results.at(-1)?.ok?0:3,pelicanAuto.intervalSec);
+        const delay=pelicanAuto.intervalSec;
         if(!await pelicanSleepOrStop(delay*1000))break;
       }
       const now=new Date();

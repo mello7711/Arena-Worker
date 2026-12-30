@@ -1271,6 +1271,8 @@ export function createServer({ bridge, config }) {
     }
     if (req.method === "POST" && url.pathname === "/api/harvest/start") {
       if(config.desktopCdpUrl && turnsInFlight>0)return json(res,409,busyError());
+      let pelStatus = null; try { pelStatus = await desktopPelicanInvoke(config, "pelican-auto-status"); } catch {}
+      if (pelStatus && pelStatus.running) return json(res, 409, { error: { message: "鹈鹕自动测试正在运行，请先停止再启动指纹连抽" } });
       const body = await readBody(req);
       const result = await harvester.start({
         count: Number(body.count || 0),
@@ -1301,6 +1303,7 @@ export function createServer({ bridge, config }) {
     }
     if (req.method === "POST" && url.pathname === "/api/pelican/start") {
       const body = await readBody(req);
+      if (harvester.state?.running) return json(res, 409, { error: { message: "指纹连抽正在运行，请先停止再启动鹈鹕自动测试" } });
       const scoreMode = ["none", "still", "motion"].includes(body.scoreMode) ? body.scoreMode : (body.score === true ? "motion" : "none");
       const r = await desktopPelicanInvoke(config, "pelican-auto-start", { times: body.infinite === true ? 0 : Math.max(1, Math.min(10000, Number(body.times ?? ((Number(body.rounds || 1)) * (Number(body.count || 5)))) || 5)), infinite: body.infinite === true, scoreMode, score: scoreMode !== "none", intervalSec: Math.max(0, Math.min(3600, Number(body.intervalSec ?? 30))) });
       if (!r || r.error) return json(res, 400, { error: { message: (r && r.error) || "启动失败" } });
