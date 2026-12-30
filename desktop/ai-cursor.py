@@ -48,7 +48,7 @@ try:
     DPI = user32.GetDpiForSystem() or 96
 except AttributeError:
     DPI = 96
-SIZE = round(108 * DPI / 96)
+SIZE = round(130 * DPI / 96)
 RENDER_SCALE = SIZE / BASE_SIZE
 TIP = (58, 49)  # hotspot inside the bitmap
 # Rounded, stemless pointer. The first vertex tracks the click hotspot.
