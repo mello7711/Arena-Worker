@@ -407,6 +407,7 @@ class McpManager {
               if(this.extSocket===socket&&String(v)!=='10')return this._sendExt('reload');
             }).catch(()=>{});
           }
+          if(!this._extReloadNudged){this._extReloadNudged=true;this._sendExt('reload').catch(()=>{});}
           continue;
         }
         if(this.extSocket!==socket)continue;
