@@ -2029,7 +2029,7 @@ function keepTrayIconInOverflow(){
 function createTray(){
   if(tray)return;
   try{
-    tray=new (require('electron').Tray)(path.join(__dirname,'app.ico'));
+    tray=new (require('electron').Tray)(path.join(__dirname,'app-mark.png'));
     tray.setToolTip('Arena Worker');
     tray.on('click',()=>{try{if(win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized())win.hide();else showMainWindow();}catch{}});
     tray.on('double-click',()=>showMainWindow());
