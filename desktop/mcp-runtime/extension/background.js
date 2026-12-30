@@ -2,7 +2,7 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "7";
+const BRIDGE_VERSION = "8";
 const GROUP_NAME = "Arena ▸ 自动";
 const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
 const GROUP_COLOR = "purple";
@@ -482,7 +482,7 @@ function arenaCursorRelease(tabId) {
   arenaPointerTimer = setTimeout(() => {
     chrome.scripting.removeCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }).catch(() => {});
     arenaSetCursorVisible(tid, false);
-  }, 3000);
+  }, 10000);
 }
 async function act(d) {
   const a = String(d.action || "").toLowerCase();

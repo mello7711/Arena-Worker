@@ -72,6 +72,7 @@ function showGlow(){try{
  glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},4200);
 }catch(e){trace('glow failed '+e.message);}}
 mcpManager.activityHandler=({phase,tool,args})=>{
+ if(/^browser_/.test(String(tool||''))){ if(phase==='start')showGlow(); return; }
  if(phase==='start'){
   capsuleCount++;
   let coord='';
