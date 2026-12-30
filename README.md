@@ -311,4 +311,4 @@ https://github.com/mello7711/Arena-Worker/issues
 
 ---
 
-<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README.md">中文</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>日本語</b>&nbsp;&nbsp;🌐</p>
+<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>中文</b>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README-JA.md">日本語</a>&nbsp;&nbsp;🌐</p>
