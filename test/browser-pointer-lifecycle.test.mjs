@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../desktop/mcp-runtime/extension/background.js',import.meta.url),'utf8');
 function runtime(){
  const timers=new Map(),restored=[];let sequence=0;
- const context={setTimeout(fn,ms){assert.equal(ms,10000);timers.set(++sequence,fn);return sequence;},clearTimeout(id){timers.delete(id);},chrome:{tabs:{onRemoved:{addListener(fn){context.remove=fn;}}},scripting:{insertCSS:async()=>{},removeCSS:async v=>restored.push(v.target.tabId),executeScript:async()=>{}}},cursorInject:async()=>{},cursorCall:async()=>{}};
+ const context={setTimeout(fn,ms){assert.equal(ms,10000);timers.set(++sequence,fn);return sequence;},clearTimeout(id){timers.delete(id);},chrome:{tabs:{onRemoved:{addListener(fn){context.remove=fn;}},onUpdated:{addListener(){}}},scripting:{insertCSS:async()=>{},removeCSS:async v=>restored.push(v.target.tabId),executeScript:async()=>{}}},cursorInject:async()=>{},cursorCall:async()=>{}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('const ARENA_HIDE_POINTER_CSS'),source.indexOf('async function act')),context);
  return {context,timers,restored};
 }

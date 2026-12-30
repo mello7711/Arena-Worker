@@ -449,18 +449,24 @@ async function cursorCall(tabId, method, selector, label) {
             }
           } catch (e) { el = null; }
         }
-        try { api[m](el, lb); } catch (e) { return false; }
-        return true;
+        let out = true;
+        try { out = api[m](el, lb) || true; } catch (e) { return false; }
+        return out;
       },
       args: [method, selector || "", label || ""]
     });
-    return !!(r && r[0] && r[0].result);
+    const cres = r && r[0] && r[0].result;
+    if (cres && typeof cres === "object" && isFinite(cres.x) && isFinite(cres.y)) { try { arenaCursorLast.set(Number(tabId), { x: cres.x, y: cres.y }); } catch (e) {} }
+    return !!cres;
   } catch (e) { return false; }
 }
 
+function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
+_arenaBgRevCheck(2);
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();
+const arenaCursorLast = new Map();
 async function arenaSetCursorVisible(tid, visible) {
   try {
     await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [visible], func: (v) => { const h = document.getElementById("arena-cursor-host"); if (h) { h.style.display = ""; h.style.transition = v ? "none" : "opacity 180ms ease-out"; h.style.opacity = v ? "1" : "0"; } } });
@@ -474,6 +480,8 @@ async function arenaTouchCursor(tabId, method, selector, label) {
   arenaPointerTimers.delete(tid);
   await cursorInject(tid);
   await arenaSetCursorVisible(tid, true);
+  const _seed = arenaCursorLast.get(tid);
+  if (_seed) { try { await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [_seed.x, _seed.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {} }
   await cursorCall(tid, method || "point", selector || "", label || "");
   // End-of-action restoration is scheduled separately for each tab.
 }
@@ -498,6 +506,16 @@ function arenaCursorRelease(tabId) {
     arenaSetCursorVisible(tid, false);
   }, 10000));
 }
+chrome.tabs.onUpdated.addListener(async (tid2, info) => {
+  if (info.status === "complete" && arenaPointerActivities.has(tid2)) {
+    try {
+      await cursorInject(tid2);
+      const sp = arenaCursorLast.get(tid2);
+      if (sp) { try { await chrome.scripting.executeScript({ target: { tabId: tid2 }, world: "ISOLATED", args: [sp.x, sp.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {} }
+      await arenaSetCursorVisible(tid2, true);
+    } catch (e) {}
+  }
+});
 chrome.tabs.onRemoved.addListener(tid=>{clearTimeout(arenaPointerTimers.get(tid));arenaPointerTimers.delete(tid);arenaPointerActivities.delete(tid);});
 async function act(d) {
   const a = String(d.action || "").toLowerCase();

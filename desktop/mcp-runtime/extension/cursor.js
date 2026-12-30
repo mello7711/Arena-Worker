@@ -174,6 +174,7 @@
     },
     type(el) { actionVersion++; const c = center(el); const t = Math.max(160, Math.min(480, 160 + Math.hypot(c.x - last.x, c.y - last.y) * 0.35)); moveTo(c.x, c.y); after(t, () => ripple(c.x, c.y, GREEN)); return c; },
     peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
+    seed(x, y) { ensure(); last = { x: Number(x) || last.x, y: Number(y) || last.y }; arrowEl.style.transition = "none"; arrowEl.style.transform = "translate(" + last.x + "px, " + last.y + "px)"; arrowEl.style.opacity = "1"; },
     status() {},
     hide() {},
     idle() {}
