@@ -9,6 +9,15 @@ const HOME=path.dirname(ROOT),TUNNEL_DIR=path.join(HOME,'隧道与MCP'),EXAM_DIR
 // 2026-11-04 修正：上一版曾指向 HOME（工作台根目录），但 txt 一直在 隧道与MCP 里，导致按钮报「未找到打通教程」
 const COLDSTART_DIR=TUNNEL_DIR;  // 主版/备用版 txt 就在 隧道与MCP 下
 const CDP_PORT=String(process.env.ARENA_DESKTOP_CDP_PORT||'20145');
+// 真实绑定的调试端口：Chromium 遇到端口被占会静默用下一个；启动后异步探测并落盘给 backend/外部工具用
+let CDP_ACTUAL_PORT=CDP_PORT;
+function resolveCdpPort(){
+  // 只认 /json/version 返回含 Browser 字段的 CDP 端点，避免把工作区 HTTP 服务（20147）误判成 CDP
+  const probe=(port)=>new Promise(resolve=>{let raw='';const req=httpmod.get({host:'127.0.0.1',port,path:'/json/version',timeout:1200},res=>{res.on('data',c=>{raw+=c;if(raw.length>2000)req.destroy();});res.on('end',()=>{try{resolve(!!JSON.parse(raw).Browser);}catch{resolve(false);}});res.on('error',()=>resolve(false));});req.on('error',()=>resolve(false));req.on('timeout',()=>{req.destroy();resolve(false)});});
+  (async()=>{
+    for(let i=0;i<10;i++){const p=Number(CDP_PORT)+i;if(await probe(p)){CDP_ACTUAL_PORT=String(p);if(p!==Number(CDP_PORT))trace('cdp port fell back to '+p);break;}}
+  })();
+}
 
 // ---- 工作区 HTTP 服务（修复：面板停在 http 页面时无法跳到 file:// 的 workspace.html）----
 // Chromium 不允许 http 页面导航到 file 页面，所以把工作区页也改成 http 提供，
@@ -360,8 +369,10 @@ async function main(){
  await panel.webContents.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<body style="font:14px sans-serif;color:#708579;padding:24px;background:#f3f8f4">本地管理面板启动中…</body>'));
  arena.webContents.loadURL('https://arena.ai/agent').catch(()=>{});
  const output=fs.openSync(path.join(DATA,'desktop-backend.log'),'a');
+ resolveCdpPort();
+ await new Promise(r=>setTimeout(r,400)); // 等 CDP 端口探测出结果再传给 backend
  backend=spawn(process.env.ARENA_NODE_PATH||(fs.existsSync(path.join(ROOT,'runtime','node.exe'))?path.join(ROOT,'runtime','node.exe'):'C:\\Program Files\\nodejs\\node.exe'),['src/index.mjs'],{cwd:ROOT,windowsHide:true,
-   env:{...process.env,...apiEnv,DATA_DIR:DATA,ARENA_DESKTOP_CDP_URL:`http://127.0.0.1:${CDP_PORT}`,ARENA_DESKTOP_ACTIVE_EMAIL:settings.arenaEmail||'',ARENA_DESKTOP_SWITCH_PENDING:settings.needsSync?'1':'0'},stdio:['ignore',output,output]});fs.closeSync(output);
+   env:{...process.env,...apiEnv,DATA_DIR:DATA,ARENA_DESKTOP_CDP_URL:`http://127.0.0.1:${CDP_ACTUAL_PORT}`,ARENA_DESKTOP_ACTIVE_EMAIL:settings.arenaEmail||'',ARENA_DESKTOP_SWITCH_PENDING:settings.needsSync?'1':'0'},stdio:['ignore',output,output]});fs.closeSync(output);
  backend.on('error',error=>trace('backend spawn error: '+error.message));
  backend.on('exit',(code,signal)=>{trace(`backend exit code=${code} signal=${signal}`);if(!quitting&&win)win.webContents.send('workbench-error','API 服务退出：'+code+'。请查看桌面日志。');});
  for(let i=0;i<100;i++){try{const r=await fetch('http://127.0.0.1:20140/health');if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,200));}
