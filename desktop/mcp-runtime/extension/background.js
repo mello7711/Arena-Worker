@@ -2,7 +2,7 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "5";
+const BRIDGE_VERSION = "6";
 const GROUP_NAME = "Arena ▸ 自动";
 const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
 const GROUP_COLOR = "purple";
@@ -462,11 +462,17 @@ async function arenaTouchCursor(tabId, method, selector, label) {
   await cursorInject(tid);
   await arenaSetCursorVisible(tid, true);
   await cursorCall(tid, method || "point", selector || "", label || "");
+  clearTimeout(arenaPointerTimer); // 操作进行中保持显示，不计时
+}
+// 操作结束后 3 秒淡出，并恢复真实指针
+function arenaCursorRelease(tabId) {
+  if (tabId == null) return;
+  const tid = Number(tabId);
   clearTimeout(arenaPointerTimer);
   arenaPointerTimer = setTimeout(() => {
     chrome.scripting.removeCSS({ target: { tabId: tid }, css: ARENA_HIDE_POINTER_CSS }).catch(() => {});
     arenaSetCursorVisible(tid, false);
-  }, 2500);
+  }, 3000);
 }
 async function act(d) {
   const a = String(d.action || "").toLowerCase();
@@ -593,6 +599,7 @@ async function listTabs() {
   }));
 }
 
+const CURSOR_ACTIONS = new Set(["navigate", "act", "read"]);
 async function handle(m) {
   const d = m.cmd || {};
   try {
@@ -651,6 +658,7 @@ async function handle(m) {
     }
     reply(m, true, out);
   } catch (e) { reply(m, false, null, String((e && e.message) || e)); }
+  finally { if (CURSOR_ACTIONS.has(m.action)) arenaCursorRelease(d.tabId); }
 }
 
 chrome.alarms.create("ka", { periodInMinutes: 0.5 });

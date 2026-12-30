@@ -4,10 +4,10 @@
   if (window.__arenaCursorReady) return;
   window.__arenaCursorReady = true;
 
-  // 桌面 ai-cursor.py 为 144 物理像素；浏览器里按缩放比例换算成 CSS 像素
+  // 与桌面 ai-cursor.py 同尺寸：桌面为 144 单位画布，Windows 缩放后即 144 逻辑像素，等于 CSS px，不再按 DPR 缩小
   const DPR = window.devicePixelRatio || 1;
-  const A = Math.round(144 / DPR);   // 箭头画布（CSS px）
-  const R = Math.round(56 / DPR);    // 点击波纹直径
+  const A = 144;   // 箭头画布（CSS px）
+  const R = 56;    // 点击波纹直径
   const PURPLE = "#3f3f45";          // warm charcoal 63,63,69，同桌面光标
   const GREEN = "#22c55e";
   const BLUE = "#3b82f6";
