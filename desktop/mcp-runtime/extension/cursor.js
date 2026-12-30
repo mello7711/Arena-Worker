@@ -12,7 +12,6 @@
   const R = 38;    // 点击波纹直径
   const PURPLE = "#1c1c21";          // shared dark charcoal
   const GREEN = "#22c55e";
-  const BLUE = "#3b82f6";
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   let host = null, arrowEl = null, ringEl = null, svgLayer = null;
@@ -158,7 +157,6 @@
 
   // 接口供背景脚本调用：文字/状态已改为只在桌面顶部胶囊显示，页面内不再绘制
   window.__arenaCursor = {
-    ready() { return true; },
     pointAt(el, label) {
       const point = JSON.parse(label);
       actionVersion++;
@@ -240,11 +238,8 @@
       return c;
     },
     type(el) { actionVersion++; const c = center(el); const t = Math.max(160, Math.min(480, 160 + Math.hypot(c.x - last.x, c.y - last.y) * 0.35)); moveTo(c.x, c.y); after(t, () => ripple(c.x, c.y, GREEN)); return c; },
-    peek(el) { actionVersion++; const c = center(el); ripple(c.x, c.y, BLUE); return c; },
     seed(x, y) { ensure(); if (moving) return; last = { x: Number(x) || last.x, y: Number(y) || last.y }; visual = { x: last.x, y: last.y }; arrowEl.style.transition = "none"; arrowEl.style.transform = "translate(" + last.x + "px, " + last.y + "px)"; arrowEl.style.opacity = "1"; },
-    status() {},
-    hide() { this.cancel(); if (host) host.style.opacity = '0'; },
-    idle() { this.hide(); }
+    status() {}
   };
 
   ensure();

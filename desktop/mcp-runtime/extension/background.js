@@ -99,15 +99,12 @@ function pageKernel(sel, act, txt, key, opt) {
     const arrow = document.getElementById("arena-cursor-arrow");
     const badgeTxt = document.getElementById("arena-cursor-text");
     if (!svg || !arrow) return null;
-    let last = { x: parseFloat((arrow.style.transform.match(/translate\(([-\d.]+)px/) || [0, 0])[1]) || innerWidth / 2,
-                 y: parseFloat((arrow.style.transform.match(/,\s*([-\d.]+)px/) || [0, 0])[1]) || innerHeight / 2 };
     return function move(el, text) {
       const r = el.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       arrow.style.transition = "transform 620ms cubic-bezier(.45,.05,.25,1)";
       arrow.style.transform = `translate(${x}px, ${y}px)`;
       arrow.style.opacity = "1";
-      last = { x, y };
       if (badgeTxt && text) badgeTxt.textContent = text;
       const badge = document.getElementById("arena-cursor-badge");
       if (badge) badge.style.opacity = "1";
@@ -513,6 +510,10 @@ async function arenaSetCursorVisible(tid, visible) {
   } catch (e) {}
   return false;
 }
+async function arenaSeedCursor(tid, point) {
+  if (!point) return;
+  try { await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [point.x, point.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {}
+}
 async function arenaTouchCursor(tabId, method, selector, label) {
   if (tabId == null) return;
   const tid = Number(tabId);
@@ -521,8 +522,7 @@ async function arenaTouchCursor(tabId, method, selector, label) {
   arenaPointerTimers.delete(tid);
   if (!await cursorInject(tid)) { arenaCursorTabs.delete(tid); await arenaSetCursorVisible(tid, false); return; }
   if (!await arenaSetCursorVisible(tid, true)) { arenaCursorTabs.delete(tid); return; }
-  const _seed = arenaCursorLast.get(tid);
-  if (_seed) { try { await chrome.scripting.executeScript({ target: { tabId: tid }, world: "ISOLATED", args: [_seed.x, _seed.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {} }
+  await arenaSeedCursor(tid, arenaCursorLast.get(tid));
   return await cursorCall(tid, method || "point", selector || "", label || "");
   // End-of-action restoration is scheduled separately for each tab.
 }
@@ -551,8 +551,7 @@ chrome.tabs.onUpdated.addListener(async (tid2, info) => {
   if (info.status === "complete" && arenaCursorTabs.has(tid2)) {
     try {
       await cursorInject(tid2);
-      const sp = arenaCursorLast.get(tid2);
-      if (sp) { try { await chrome.scripting.executeScript({ target: { tabId: tid2 }, world: "ISOLATED", args: [sp.x, sp.y], func: (x, y) => { if (window.__arenaCursor && window.__arenaCursor.seed) window.__arenaCursor.seed(x, y); } }); } catch (e) {} }
+      await arenaSeedCursor(tid2, arenaCursorLast.get(tid2));
       await arenaSetCursorVisible(tid2, true);
     } catch (e) {}
   }
@@ -680,7 +679,6 @@ async function uploadFile(tabId, selector, filePaths) {
           if (nodeId) return;
           if (c.nodeName === "IFRAME" || c.nodeName === "FRAME") {
             try {
-              const cd = await chrome.debugger.sendCommand(target, "DOM.describeNode", { nodeId: c.nodeId });
               const fr = await chrome.debugger.sendCommand(target, "DOM.getDocument", { depth: -1, pierce: true });
               const rr = await q(fr.root.nodeId);
               if (rr && rr.nodeId) { nodeId = rr.nodeId; return; }
@@ -771,8 +769,7 @@ async function nativePointer(d) {
 const CURSOR_ACTIONS = new Set(["navigate", "act", "read", "pointer"]);
 async function handle(m) {
   const d = m.cmd || {};
-  if (CURSOR_ACTIONS.has(m.action)) d._arenaEpoch = arenaControlEpoch;
-  if (CURSOR_ACTIONS.has(m.action)) arenaCursorBegin(d.tabId);
+  if (CURSOR_ACTIONS.has(m.action)) { d._arenaEpoch = arenaControlEpoch; arenaCursorBegin(d.tabId); }
   try {
     let out = null;
     switch (m.action) {

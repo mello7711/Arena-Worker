@@ -1567,7 +1567,7 @@ async function fpStop() {
   $("#fpStop").disabled = true;
   try {
     await keyPost("/api/harvest/stop");
-    toast("已请求停止，当前一轮结束后停止");
+    toast("已请求停止，当前一轮会尽快中断");
   } catch (e) { toast("停止失败：" + e.message, true); }
   await fpStatus();
 }

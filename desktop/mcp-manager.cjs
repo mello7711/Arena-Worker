@@ -29,8 +29,8 @@ const DEFAULT_SETTINGS = {
   serverUrl: '', // 直达服务器固定地址，如 https://arena.example.com
 };
 const DANGEROUS_TOOLS = new Set(['PowerShell', 'Registry', 'browser_evaluate', 'browser_run_code_unsafe']);
-const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久', session: '本次运行', '24h': '1 天' };
-const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0, session: 0, '24h': 86400e3 };
+const DURATION_LABEL = { '15m': '15 分钟', '1h': '1 小时', '1d': '1 天', '3d': '3 天', '7d': '7 天', long: '永久' };
+const DURATION_MS = { '15m': 900e3, '1h': 3600e3, '1d': 86400e3, '3d': 259200e3, '7d': 604800e3, long: 0 };
 const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiSelect','MultiEdit','Screenshot','Snapshot','DisplayInventory']);
 function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器也触发活动钩子；main 按浏览器/桌面分别选择蓝光和胶囊
 function needsControlSession(name, args) {
@@ -51,6 +51,44 @@ const BROWSER_TOOLS = [
   { name: 'browser_evaluate', description: '在页面 MAIN 世界执行 JS 并返回结果', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, expression: { type: 'string' } }, required: ['expression'] } },
   { name: 'browser_take_screenshot', description: '截取标签页 PNG 截图，返回 base64 文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
 ];
+const WINDOWS_TOOLS = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
+function coldstartAuthLine(issued) {
+  return '授权有效期：' + DURATION_LABEL[issued.duration]
+    + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
+    + '；目录：' + (issued.dirMode === 'folder' ? '仅限 ' + issued.dir : '整机')
+    + (issued.approveDangerous ? '；高危工具（PowerShell/Registry/删除等）需本机弹窗批准' : '')
+    + '。目录外的文件调用会被网关拒绝并说明原因，不要反复重试被拒的工具。';
+}
+const DEFAULT_COLDSTART_TEMPLATE = [
+  '【Arena 冷启动包：本地电脑 MCP 已就绪】',
+  '',
+  '你现在可以通过下面两个 MCP（JSON-RPC over Streamable HTTP）直接操控我的 Windows 电脑。两个端点都需要请求头：',
+  'Authorization: Bearer {{TOKEN}}',
+  '{{AUTH_LINE}}',
+  '',
+  '1) 桌面 / 系统 / 文件 MCP（Windows-MCP）',
+  '   URL: {{BASE}}/windows/mcp',
+  '   工具：{{WINDOWS_TOOLS}}',
+  '   用法：桌面操作前先调用 Snapshot 查看当前窗口/控件/可交互元素（需要视觉上下文可用 Screenshot）；',
+  '   然后用 Click / Type / Move / Scroll / Shortcut 按元素或坐标操作；Wait / WaitFor 等待界面变化；',
+  '   App 用于启动/切换/调整窗口；PowerShell 跑命令和后台任务；FileSystem 读写文件；',
+  '   Clipboard 剪贴板；Process 进程；Registry 注册表；Notification 通知；MultiEdit/MultiSelect 批量操作。',
+  '   每步操作后如果界面可能变化，重新 Snapshot 确认；优先用 PowerShell/FileSystem 完成不需要 GUI 的操作。',
+  '',
+  '2) 浏览器 MCP（自建 Arena MCP Bridge 扩展，直连我正在开的 Chrome/Edge，已登录态可用）',
+  '   URL: {{BASE}}/browser/mcp',
+  '   工具：{{BROWSER_TOOLS}}',
+  '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。需要看见操作时，用 browser_tabs action=activate + tabId 把目标标签及浏览器窗口切到前台。',
+  '   新开网页用 browser_tabs action=new + url，新标签会自动进 Arena 标签组（已有组就加入该组）；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。',
+  '   在已有标签打开网址用 browser_navigate（带 tabId 就在该标签打开，不带就新开并自动分组）；读正文 browser_read，点击 browser_click（CSS 选择器或 text=文案），输入 browser_type，滚动 browser_scroll，截图 browser_take_screenshot。不要乱关我原有的标签。',
+  '',
+  '调用规则：',
+  '- 若你的平台支持配置 MCP 服务器 URL：直接添加以上两个 Streamable HTTP MCP，并设置 Authorization 请求头。',
+  '- 若手动用 curl/代码调用：先 POST initialize，再 tools/list、tools/call；每个请求都带上面的 Authorization 头。',
+  '- 浏览器优先级：网页操作优先走自建浏览器插件（Arena MCP Bridge，操作我真实浏览器并自动分组）；桌面/系统/文件用 Windows-MCP。',
+  '- 工具以我的电脑本机用户权限运行，只做当前任务需要的操作；完成后汇报结果，未执行或失败的步骤明确说明。',
+  '- 这条公网隧道仅在当前工作台运行期间有效（Tailscale/直达服务器固定地址关开不变，Cloudflare 临时地址每次变）；授权过期后请求会返回 401，在本机授权页重选时长保存即可续期（不用重发包）；吊销后需重新发送冷启动包。',
+].join('\n');
 function mkdirp(p) { fs.mkdirSync(p, { recursive: true }); }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function wsSendText(socket, text) {
@@ -85,9 +123,9 @@ function isDeleteCall(name, args) {
   const s = JSON.stringify(args || {}).toLowerCase();
   return /"mode"\s*:\s*"(delete|remove|rm|unlink)"|"action"\s*:\s*"(delete|remove|rm|unlink)"/.test(s);
 }
+function tunnelLabel(m) { return m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare'; }
 class McpManager {
   constructor({ dataDir, runtimeDir, log }) {
-    this.dataDir = dataDir;
     this.runtimeDir = runtimeDir;
     this.logDir = path.join(dataDir, 'mcp-logs');
     this.settingsFile = path.join(dataDir, 'mcp-settings.json');
@@ -131,7 +169,6 @@ class McpManager {
     this.lastError = '';
     this._starting = null;
     this._stopping = false;
-    this._restartTimer = null;
     // 浏览器扩展桥状态（并入网关）
     this.extSocket = null;
     this.extReady = false;
@@ -705,13 +742,12 @@ class McpManager {
         if (body.method === 'notifications/initialized') { res.writeHead(202); return res.end(); }
         return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'method not found: ' + body.method } });
       }
+      // 走到这里一定是 /windows/*（/browser/* 上面已全部 return，其他路径 404）
       const backendPort = this.settings.windowsPort;
-      const rest = (isWindows ? u.pathname.slice('/windows'.length)
-        : u.pathname.replace(/^\/browser/, '')) || '/mcp';
+      const rest = u.pathname.slice('/windows'.length) || '/mcp';
       const headers = { ...req.headers };
       headers.host = '127.0.0.1:' + backendPort;
-      if (isWindows) headers.authorization = 'Bearer ' + this.internalToken;
-      else delete headers.authorization;
+      headers.authorization = 'Bearer ' + this.internalToken;
       delete headers['x-api-key'];
       headers['content-length'] = String(rawBody.length);
       await new Promise(resolveUpstream => {
@@ -985,7 +1021,6 @@ class McpManager {
     }
     this._compOk('windows');
   }
-  async startBrowserBridge() { this.browserReady = true; }
   async startCloudflared(opts = {}) {
     const gen = opts.gen != null ? opts.gen : this._tunnelGen;
     if (this.cloudflared && this.cloudflared.exitCode === null && this._committedUrl() && this.settings.tunnelMode==='cf' && !opts.forceNew) { this._compOk('cloudflared'); return this.publicUrl; }
@@ -1270,7 +1305,7 @@ class McpManager {
   }
   async _tryFallbackTunnel(excludeModes, reason) {
     // 当前隧道已死/目标失败时自动落可用项：Tailscale -> 直达服务器 -> Cloudflare，逐个启动+外部验证，成功才提交
-    const label = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
+    const label = tunnelLabel;
     const errors = [];
     for (const cand of ['tailscale', 'server', 'cf']) {
       if ((excludeModes || []).includes(cand)) continue;
@@ -1307,8 +1342,7 @@ class McpManager {
   async _setTunnelMode(mode) {
     const prev = this.settings.tunnelMode;
     const prevUrl = this._committedUrl();
-    const label = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
-    const kindOf = m => m === 'tailscale' ? 'tailscale' : m === 'server' ? 'server' : 'cloudflared';
+    const label = tunnelLabel;
     if (prev === mode && prevUrl && !this._switchState) return this.status();
     if (prev === mode && this.wantRunning && !this._stopping && !prevUrl) {
       // 同方式但地址丢了：按当前方式重新拉起并验证，方式不变
@@ -1410,15 +1444,8 @@ class McpManager {
       }
     }, delay);
   }
-  // Arena 启动即调用：只起本地网关（扩展可连、本地浏览器 MCP 可用），不开隧道/Windows-MCP
-  async startBridgeOnly() {
-    this._stopping = false;
-    await this.startGateway();
-    if (this.settings.browserMode === 'bridge') this.browserReady = true;
-    return this.status();
-  }
   async startAll() {
-    const label0 = m => m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare';
+    const label0 = tunnelLabel;
     if (this._starting) return this._starting;
     if (this._switchState) return this.status(); // 切换中不打断、不清状态
     this._tunnelGen++; this._switchError = '';
@@ -1502,7 +1529,6 @@ class McpManager {
     clearInterval(this._controlPoll); this._controlPoll = null;
     for (const k of Object.keys(this._comp)) { this._comp[k].state = 'stopped'; this._comp[k].streak = 0; }
     this.log('stopAll: stopping all components' + (opts.closeGateway ? ' + gateway' : ''));
-    if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = null; }
     if (this._restartTimers) { for (const k of Object.keys(this._restartTimers)) { clearTimeout(this._restartTimers[k]); this._restartTimers[k] = null; } }
     await this._killStale('windows'); // 先杀 windows-mcp/python 后代（保留 uv 根）
     await Promise.all([this._killChild('cloudflared'), this._killChild('windows'), this.stopTailscale().catch(() => {}), this.stopServerRelay().catch(() => {})]);
@@ -1554,57 +1580,7 @@ class McpManager {
       settings: { ...this.settings },
     };
   }
-  defaultColdstartTemplate() {
-    const issued = { duration: this.settings.authDuration, dirMode: this.settings.authDirMode, dir: this.settings.authDir, approveDangerous: this.settings.authApproveDangerous, exp: this.tokenState ? this.tokenState.exp : 0 };
-    const isBridge = true;
-    const windowsTools = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
-    const browserTools = isBridge
-      ? BROWSER_TOOLS.map(t => t.name).join(', ')
-      : 'browser_navigate, browser_tabs, browser_snapshot, browser_click, browser_type, browser_fill_form, browser_press_key, browser_select_option, browser_wait_for, browser_take_screenshot, browser_console_messages, browser_network_requests, browser_evaluate, browser_run_code_unsafe, browser_close 等';
-    const authLine = '授权有效期：' + DURATION_LABEL[issued.duration]
-      + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
-      + '；目录：' + (issued.dirMode === 'folder' ? '仅限 ' + issued.dir : '整机')
-      + (issued.approveDangerous ? '；高危工具（PowerShell/Registry/删除等）需本机弹窗批准' : '')
-      + '。目录外的文件调用会被网关拒绝并说明原因，不要反复重试被拒的工具。';
-    return [
-      '【Arena 冷启动包：本地电脑 MCP 已就绪】',
-      '',
-      '你现在可以通过下面两个 MCP（JSON-RPC over Streamable HTTP）直接操控我的 Windows 电脑。两个端点都需要请求头：',
-      'Authorization: Bearer {{TOKEN}}',
-      '{{AUTH_LINE}}',
-      '',
-      '1) 桌面 / 系统 / 文件 MCP（Windows-MCP）',
-      '   URL: {{BASE}}/windows/mcp',
-      '   工具：{{WINDOWS_TOOLS}}',
-      '   用法：桌面操作前先调用 Snapshot 查看当前窗口/控件/可交互元素（需要视觉上下文可用 Screenshot）；',
-      '   然后用 Click / Type / Move / Scroll / Shortcut 按元素或坐标操作；Wait / WaitFor 等待界面变化；',
-      '   App 用于启动/切换/调整窗口；PowerShell 跑命令和后台任务；FileSystem 读写文件；',
-      '   Clipboard 剪贴板；Process 进程；Registry 注册表；Notification 通知；MultiEdit/MultiSelect 批量操作。',
-      '   每步操作后如果界面可能变化，重新 Snapshot 确认；优先用 PowerShell/FileSystem 完成不需要 GUI 的操作。',
-      '',
-      isBridge ? '2) 浏览器 MCP（自建 Arena MCP Bridge 扩展，直连我正在开的 Chrome/Edge，已登录态可用）' : '2) 浏览器 MCP（自建插件）',
-      '   URL: {{BASE}}/browser/mcp',
-      '   工具：{{BROWSER_TOOLS}}',
-      isBridge
-        ? '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。需要看见操作时，用 browser_tabs action=activate + tabId 把目标标签及浏览器窗口切到前台。'
-        : '   用法：先 browser_navigate 或 browser_tabs 打开/切换页面，browser_snapshot 获取页面结构与元素引用；',
-      isBridge
-        ? '   新开网页用 browser_tabs action=new + url，新标签会自动进 Arena 标签组（已有组就加入该组）；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。'
-        : '   再 browser_click / browser_type / browser_select_option / browser_press_key 操作；',
-      isBridge
-        ? '   在已有标签打开网址用 browser_navigate（带 tabId 就在该标签打开，不带就新开并自动分组）；读正文 browser_read，点击 browser_click（CSS 选择器或 text=文案），输入 browser_type，滚动 browser_scroll，截图 browser_take_screenshot。不要乱关我原有的标签。'
-        : '   需要等待用 browser_wait_for；不要盲猜坐标。',
-      '',
-      '调用规则：',
-      '- 若你的平台支持配置 MCP 服务器 URL：直接添加以上两个 Streamable HTTP MCP，并设置 Authorization 请求头。',
-      '- 若手动用 curl/代码调用：先 POST initialize，再 tools/list、tools/call；每个请求都带上面的 Authorization 头。',
-      isBridge
-        ? '- 浏览器优先级：网页操作优先走自建浏览器插件（Arena MCP Bridge，操作我真实浏览器并自动分组）；桌面/系统/文件用 Windows-MCP。'
-        : '- 桌面/系统/文件用 Windows-MCP，网页操作用浏览器 MCP。',
-      '- 工具以我的电脑本机用户权限运行，只做当前任务需要的操作；完成后汇报结果，未执行或失败的步骤明确说明。',
-      '- 这条公网隧道仅在当前工作台运行期间有效（Tailscale/直达服务器固定地址关开不变，Cloudflare 临时地址每次变）；授权过期后请求会返回 401，在本机授权页重选时长保存即可续期（不用重发包）；吊销后需重新发送冷启动包。',
-    ].join('\n');
-  }
+  defaultColdstartTemplate() { return DEFAULT_COLDSTART_TEMPLATE; }
   getColdstartTemplate() {
     try { const s = fs.readFileSync(this.coldstartTemplateFile, 'utf8'); if (s.trim()) return { template: s, custom: true }; } catch {}
     return { template: this.defaultColdstartTemplate(), custom: false };
@@ -1624,20 +1600,15 @@ class McpManager {
     if (this.settings.tunnelMode === 'tailscale' && !this.tsInfo.running) throw new Error('Tailscale Funnel 未确认运行，冷启动包未生成');
     if (this.settings.tunnelMode === 'server' && !this.relayConnected) throw new Error('直达服务器中转未连接，冷启动包未生成');
     const issued = this.issueToken();
-    const authLine = '授权有效期：' + DURATION_LABEL[issued.duration]
-      + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
-      + '；目录：' + (issued.dirMode === 'folder' ? '仅限 ' + issued.dir : '整机')
-      + (issued.approveDangerous ? '；高危工具（PowerShell/Registry/删除等）需本机弹窗批准' : '')
-      + '。目录外的文件调用会被网关拒绝并说明原因，不要反复重试被拒的工具。';
-    const windowsTools = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
+    const authLine = coldstartAuthLine(issued);
     const browserTools = BROWSER_TOOLS.map(x => x.name).join(', ');
     return this.getColdstartTemplate().template
       .split('{{TOKEN}}').join(issued.token)
       .split('{{BASE}}').join(base)
       .split('{{AUTH_LINE}}').join(authLine)
-      .split('{{WINDOWS_TOOLS}}').join(windowsTools)
+      .split('{{WINDOWS_TOOLS}}').join(WINDOWS_TOOLS)
       .split('{{BROWSER_TOOLS}}').join(browserTools);
   }
 
 }
-module.exports = { McpManager, DEFAULT_SETTINGS, BROWSER_TOOLS, DURATION_LABEL };
+module.exports = { McpManager };

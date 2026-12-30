@@ -25,7 +25,11 @@ import { decidePath } from "./path-guard.mjs";
 import { readSnapshot } from "./probe/index.mjs";
 import { VERSION } from "./version.mjs";
 
-const encoder = new TextEncoder();
+/** Fetch a session page's HTML and pull out its public access token. */
+async function fetchPublicToken(page, id) {
+  const html = await page.evaluate(async (sessionId) => (await fetch(`/agent/${sessionId}`)).text(), id);
+  return parsePublicToken(html);
+}
 
 // Assemble what actually goes into Arena, and derive the idempotency key from
 // the CALLER's logical request rather than from that finished text.
@@ -125,7 +129,6 @@ export class Bridge {
       lastErrorType: null,
     };
     this.operationQueue = Promise.resolve();
-    this.lastDumps = {};
     // Auto-inject the explicitly published local MCP endpoint into a session the
     // first time we talk to it (and again whenever the endpoint changes).
     this.mcpInjected = this.#loadMcpInjected();
@@ -555,8 +558,7 @@ export class Bridge {
       token = outputTokens.get(id) || "";
     }
     for (let attempt = 0; attempt < 8 && !token; attempt++) {
-      const html = await page.evaluate(async (id) => (await fetch(`/agent/${id}`)).text(), id);
-      token = parsePublicToken(html);
+      token = await fetchPublicToken(page, id);
       if (!token) await new Promise((r) => setTimeout(r, 350));
     }
     if (!token) throw new Error("Arena Agent public token not found");
@@ -633,12 +635,6 @@ export class Bridge {
     // The page renders several [contenteditable] nodes and some are hidden, so
     // ".last()" alone can resolve to an invisible one. Always target a visible.
     const editor = page.locator('[contenteditable="true"]').filter({ visible: true }).last();
-    let composerReady = false;
-    try {
-      composerReady = (await editor.count()) > 0;
-    } catch {
-      composerReady = false;
-    }
     // (1) Recover from Arena's SPA fallback page — "This is taking longer than
     // expected. Reload the page". It appears under load / rate-limiting even in
     // HEADED mode, and on that page there is NO composer and NO review panel, so
@@ -878,8 +874,7 @@ export class Bridge {
   }
 
   async refreshAgentToken(page, id) {
-    const html = await page.evaluate(async (sessionId) => (await fetch(`/agent/${sessionId}`)).text(), id);
-    return parsePublicToken(html);
+    return fetchPublicToken(page, id);
   }
 
   async readAgentOutput(page, state) {
@@ -1064,9 +1059,7 @@ export class Bridge {
           // A newly created numeric session has no prior answer to exclude;
           // a cursor-primed probe stream only contains events after our cursor.
           let replayEndAt = ((plainTextProbe && numericFreshSession) || (sinceCursor && usedEndpoint === "events")) ? Math.max(1, Date.now()) : 0; // 0 = replay burst
-          let finishesAtReplay = 0;
           let historyNodes = new Set();
-          let ourLastNode = null; // node that streamed OUR answer
           let sawEvents = false;
           let lastEventAt = Date.now();
           const REPLAY_GAP_MS = 1_200;
@@ -1087,7 +1080,6 @@ export class Bridge {
           const dbg = [];
           let curNode = null;
           let lastDeltaNode = null; // node key of the most-recent text-delta
-          let hasFinish = false;
           // The stream replays recent history IMMEDIATELY on connect, then streams
           // OUR new turn LATER (after the agent generates). Only deltas arriving
           // after this window count as the reply, so a replayed old turn can never
@@ -1124,7 +1116,6 @@ export class Bridge {
               const gap = sawEvents ? nowMs - lastEventAt : nowMs - t0;
               if ((sawEvents && gap > REPLAY_GAP_MS) || (!sawEvents && gap > COLD_START_MS) || nowMs - t0 > REPLAY_WINDOW_MS) {
                 replayEndAt = nowMs;
-                finishesAtReplay = finishCount;
                 historyNodes = new Set(turns.keys());
               }
             }
@@ -1193,7 +1184,6 @@ export class Bridge {
                   lastEventAt = Date.now();
                   if (replayEndAt !== 0 && data.type === "text-delta") ourText += data.delta;
                   if (replayEndAt !== 0) {
-                    ourLastNode = key; // text produced after the replay burst = ours
                     if (!msToFirstText) msToFirstText = Date.now() - t0;
                     // §4.33 — push this increment out immediately (true streaming).
                     if (data.type === "text-delta") {
@@ -1232,7 +1222,6 @@ export class Bridge {
                 }
                 if (data.type === "finish") {
                   curNode = data.messageMetadata?.nodeId || curNode;
-                  hasFinish = true;
                   finishCount += 1;
                   // §4.35 — count only finishes of OUR turn (after the replay).
                   if (replayEndAt !== 0) ourTurnFinishes += 1;
@@ -1369,35 +1358,6 @@ export class Bridge {
     };
   }
 
-  completionStream(payload) {
-    const choice = payload.choices[0];
-    const message = choice.message;
-    const emit = (delta, finish) =>
-      `data: ${JSON.stringify({
-        id: payload.id,
-        object: "chat.completion.chunk",
-        created: payload.created,
-        model: payload.model,
-        choices: [{ index: 0, delta, finish_reason: finish }],
-      })}\n\n`;
-    return new ReadableStream({
-      start: (controller) => {
-        controller.enqueue(encoder.encode(emit({ role: "assistant", content: "" }, null)));
-        if (message.reasoning_content)
-          controller.enqueue(encoder.encode(emit({ reasoning_content: message.reasoning_content }, null)));
-        if (message.tool_calls) {
-          const streamedCalls = message.tool_calls.map((call, index) => ({ index, ...call }));
-          controller.enqueue(encoder.encode(emit({ content: message.content, tool_calls: streamedCalls }, null)));
-        } else if (message.content) {
-          controller.enqueue(encoder.encode(emit({ content: message.content }, null)));
-        }
-        controller.enqueue(encoder.encode(emit({}, choice.finish_reason)));
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
-      },
-    });
-  }
-
   async recoverFromDuplicate(page, body, basePrompt, guardedResult) {
     this.runtime.recoveryAttempts += 1;
     const recoveryPrompt = [
@@ -1430,7 +1390,6 @@ export class Bridge {
   #dump(name, value) {
     try {
       fs.writeFileSync(`/tmp/arena-agent-${name}.txt`, String(value), { mode: 0o600 });
-      this.lastDumps[name] = String(value).slice(0, 400);
     } catch {
       /* non-fatal */
     }
@@ -1727,8 +1686,7 @@ export class Bridge {
         // Acquire the session public-access-token up front (re-used below).
         let token = "";
         try {
-          const html = await page.evaluate(async (id) => (await fetch(`/agent/${id}`)).text(), sessionId);
-          token = parsePublicToken(html);
+          token = await fetchPublicToken(page, sessionId);
         } catch {
           /* appendAgentMessage re-acquires it from the response header if missing */
         }
