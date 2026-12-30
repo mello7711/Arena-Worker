@@ -104,21 +104,20 @@
     const dur = Math.max(160, Math.min(480, 160 + dist * 0.35));
     arrowEl.style.transition = "none";
     arrowEl.style.opacity = "1";
-    if (moveRaf) cancelAnimationFrame(moveRaf);
-    const t0 = performance.now();
-    const stepFrame = (now) => {
-      const t = Math.min(1, (now - t0) / dur);
+    const version = actionVersion;
+    const apply = (px, py) => { arrowEl.style.transform = "translate(" + px + "px, " + py + "px)"; };
+    const frame = (k) => {
+      if (version !== actionVersion) return;
+      const t = Math.min(1, (k * 16) / dur);
       const e = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
       const idx = e * (pts.length - 1);
-      const i = Math.floor(idx);
-      const f = idx - i;
-      const p = pts[i];
-      const q = pts[Math.min(pts.length - 1, i + 1)];
-      arrowEl.style.transform = "translate(" + (p.x + (q.x - p.x) * f) + "px," + (p.y + (q.y - p.y) * f) + "px)";
-      if (t < 1) moveRaf = requestAnimationFrame(stepFrame);
-      else { arrowEl.style.transform = "translate(" + to.x + "px," + to.y + "px)"; moveRaf = null; }
+      const i = Math.floor(idx), f = idx - i;
+      const p = pts[i], q = pts[Math.min(pts.length - 1, i + 1)];
+      apply(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f);
+      if (t < 1) setTimeout(() => frame(k + 1), 16);
+      else apply(to.x, to.y);
     };
-    moveRaf = requestAnimationFrame(stepFrame);
+    frame(0);
     last = { x, y };
   }
 

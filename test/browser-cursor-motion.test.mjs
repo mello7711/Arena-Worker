@@ -31,12 +31,17 @@ test('a previous scroll swipe cannot overwrite a newer click position',()=>{
  assert.equal(arrow().style.transform,'translate(200px, 300px)');
 });
 
-test('click feedback begins when the short movement ends and uses a subtle press',()=>{
+test('click feedback begins when the glide ends and uses a subtle press',()=>{
  const {cursor,timers,arrow}=cursorRuntime();
  cursor.click(target(100,200));
- assert.equal(timers[0].ms,200);
- timers[0].fn();
+ const dur=Math.max(160,Math.min(480,160+Math.hypot(100-500,200-400)*0.35));
+ const atDur=timers.filter(t2=>t2.ms===dur);
+ assert.equal(atDur.length,1);
+ atDur[0].fn();
+ assert.match(arrow().style.transform,/translate\(100px, 200px\)/);
  assert.match(arrow().style.transform,/scale\(\.92\)/);
- timers[1].fn();
+ const rel=timers.find(t2=>t2.ms===dur+120);
+ assert.ok(rel);
+ rel.fn();
  assert.match(arrow().style.transform,/scale\(1\)/);
 });
