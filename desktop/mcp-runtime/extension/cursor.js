@@ -4,8 +4,8 @@
   if (window.__arenaCursorReady) return;
   window.__arenaCursorReady = true;
 
-  // 130 CSS px logical canvas; desktop renderer applies the system DPI to this size.
-  const A = 130;   // 箭头画布（CSS px）
+  // 108 CSS px logical canvas; desktop renderer applies the system DPI to this size.
+  const A = 108;   // 箭头画布（CSS px）
   const MOVE_MS = 200;
   const R = 56;    // 点击波纹直径
   const PURPLE = "#1c1c21";          // shared dark charcoal
