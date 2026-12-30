@@ -3,6 +3,11 @@
 Windows desktop workspace: embedded Arena web UI, local bridge API, local MCP
 gateway (browser / Windows / PowerShell tools), proxy pool and tunnels.
 
+## In development
+
+Reverse proxy support, bulk mailbox/account imports with a dedicated environment and proxy per account, and self-hosted server connectivity are still in development. Please stay tuned. Existing manual account switching and the proxy pool remain separate features.
+
+
 ## Run (portable)
 
 Unzip anywhere (Chinese characters and spaces in the path are OK), then run
