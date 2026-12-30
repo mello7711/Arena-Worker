@@ -5,7 +5,17 @@ if(!$PayloadZip){$PayloadZip=Join-Path $root "dist\Arena-Worker-$Version-win-x64
 if(!$OutExe){$OutExe=Join-Path $root "dist\Arena-Worker-$Version-Setup.exe"}
 $expected=((Get-Content "$PayloadZip.sha256" -Raw) -split '\s+')[0]
 if((Get-FileHash $PayloadZip).Hash -ne $expected){throw 'Package checksum mismatch'}
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/win32icon:$root\desktop\app.ico" "/resource:$PayloadZip,payload" "/out:$OutExe" "$PSScriptRoot\Setup.cs"
-if($LASTEXITCODE){throw 'Build failed'}
+# 版本号从 $Version 注入（不再写死 1.1.1.0）：取前 4 段数字补齐为 a.b.c.d
+$parts=@()
+foreach($p in ($Version -split '[^0-9]+')){ if($p -match '^\d+$' -and $parts.Count -lt 4){ $parts += [int]$p } }
+while($parts.Count -lt 4){ $parts += 0 }
+$asmVer=($parts -join '.')
+$verCs=Join-Path $env:TEMP ("ArenaSetupVer-"+[guid]::NewGuid().ToString('N')+".cs")
+try {
+  $src="[assembly: System.Reflection.AssemblyFileVersion(""$asmVer"")]`r`n[assembly: System.Reflection.AssemblyInformationalVersion(""$Version"")]`r`n[assembly: System.Reflection.AssemblyVersion(""$asmVer"")]"
+  [IO.File]::WriteAllText($verCs,$src,[Text.Encoding]::ASCII)
+  & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/win32icon:$root\desktop\app.ico" "/win32manifest:$PSScriptRoot\Setup.manifest" "/resource:$PayloadZip,payload" "/out:$OutExe" "$PSScriptRoot\Setup.cs" "$verCs"
+  if($LASTEXITCODE){throw 'Build failed'}
+} finally { Remove-Item -LiteralPath $verCs -Force -ErrorAction SilentlyContinue }
 $hash=(Get-FileHash $OutExe).Hash.ToLower()
 "$hash  $(Split-Path $OutExe -Leaf)" | Set-Content "$OutExe.sha256" -Encoding ascii
