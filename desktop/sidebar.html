@@ -39,6 +39,9 @@ body{margin:0;height:100%;overflow:hidden;background:var(--side);color:var(--tex
 .empty{padding:28px 16px;color:var(--muted);text-align:center;font-size:12.5px;line-height:1.6}
 .err{margin:6px 8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#c0392b 14%,var(--side));color:color-mix(in srgb,#c0392b 70%,var(--text));font-size:12px}
 .foot{flex:0 0 auto;padding:6px;border-top:1px solid var(--line)}
+body:not(.mcp-modal) .list{min-height:0;margin-bottom:10px;padding-bottom:12px;scroll-padding-bottom:12px}
+body:not(.mcp-modal) .foot{padding:10px 6px 8px}
+
 .acct.open{background:var(--hover)}
 .acct{position:relative;display:flex;align-items:center;gap:10px;height:40px;padding:0 8px;border-radius:9px;cursor:pointer}
 .acct:hover{background:var(--hover)}
@@ -306,7 +309,7 @@ body.mcp-modal .list::-webkit-scrollbar-track{background:transparent}
 body.mcp-modal{font-size:14px;background:var(--side);color:var(--text);overflow:hidden!important;--mcp-surface:color-mix(in srgb,var(--text) 4%,var(--page));--mcp-accent:color-mix(in srgb,#358f67 68%,var(--text));--mcp-selected:color-mix(in srgb,#40986e 14%,var(--page))}
 body.mcp-modal .mcp-side-nav button:hover{background:var(--hover)}
 body.mcp-modal .mcp-side-nav button.on{font-weight:600;background:transparent;color:var(--mcp-accent)}
-body.mcp-modal .mcp-side-nav button.on::after{content:"";position:absolute;bottom:0;inset-inline:8px;height:2px;border-radius:2px;background:var(--mcp-accent)}
+body.mcp-modal .mcp-side-nav button.on .mcp-tab-label::after{content:"";position:absolute;bottom:0;inset-inline:0;height:2px;border-radius:2px;background:var(--mcp-accent)}
 body.mcp-modal .mcp-status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 body.mcp-modal .mcp-status-item:last-child{grid-column:auto}
 body.mcp-modal .mcp-tun-row.sel{background:var(--mcp-selected)}
@@ -390,7 +393,7 @@ body.mcp-modal .mcp-install-steps li{padding:11px 0;gap:12px}
 body.mcp-modal .mcp-template{font-size:13.5px;height:min(54vh,520px)!important;min-height:0!important;color:var(--text)!important;border:1px solid var(--line);border-radius:10px;background:var(--mcp-surface);line-height:1.65;padding:16px 18px}
 body.mcp-modal [data-sec="coldstart"] .mcp-template{height:clamp(160px,38vh,440px)!important}
 body.mcp-modal .mcp-template-foot{margin-top:12px}
-body.mcp-modal .mcp-audit{font-size:13px;line-height:1.8;border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 180px);overflow-y:auto}
+body.mcp-modal .mcp-audit{font-size:13px;line-height:1.8;border:1px solid var(--line);border-radius:10px;max-height:none;overflow:clip}
 body.mcp-modal .mcp-audit .mcp-audit-row{display:grid;grid-template-columns:145px minmax(110px,1fr) minmax(100px,1.4fr);align-items:baseline;padding:10px 14px;gap:12px}
 .mcp-tun-row.clickable{cursor:pointer}
 .mcp-ts-guide{margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--mcp-surface,var(--page))}
@@ -405,31 +408,33 @@ body.mcp-modal .mcp-audit .mcp-audit-row{display:grid;grid-template-columns:145p
 .mcp-ts-btn:hover{background:var(--hover);border-color:color-mix(in srgb,var(--text) 25%,var(--line))}
 .mcp-ts-auto{height:36px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:12.5px}
 .mcp-ts-guide .mcp-actions{margin-top:10px}
-@media (max-width:900px){.mcp-ts-steps{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:560px){.mcp-ts-steps{grid-template-columns:1fr}.mcp-ts-step{min-height:0}}
-body.mcp-modal .mcp-side-nav button{text-align:left;border:none;color:var(--text2);cursor:pointer;display:flex;align-items:center;font-family:inherit;position:relative;height:100%;white-space:nowrap;background:transparent;border-radius:0;padding:0 8px;gap:7px;font-size:13.5px!important}
+.mcp-ts-code{margin:6px 0 10px;padding:9px 11px;border-radius:8px;background:color-mix(in srgb,var(--text) 7%,var(--page));border:1px solid var(--line);font:12px/1.7 ui-monospace,Consolas,monospace;color:var(--text2);white-space:pre-wrap;word-break:break-all}
+.mcp-cf-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 10px}
+.mcp-cf-fields label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted)}
+.mcp-cf-fields input{height:34px;border:1px solid var(--line);border-radius:8px;background:var(--page);color:var(--text);padding:0 10px;font-family:inherit;font-size:13px}
+.mcp-cf-guide .mcp-ts-steps{grid-template-columns:repeat(3,1fr)}
+@media (max-width:900px){.mcp-ts-steps{grid-template-columns:repeat(2,1fr)}.mcp-cf-guide .mcp-ts-steps{grid-template-columns:1fr}}
+@media (max-width:560px){.mcp-ts-steps{grid-template-columns:1fr}.mcp-ts-step{min-height:0}.mcp-cf-fields{grid-template-columns:1fr}}
+body.mcp-modal .mcp-side-nav button{text-align:left;border:none;color:var(--text2);cursor:pointer;display:flex;align-items:center;font-family:inherit;position:relative;height:100%;white-space:nowrap;background:transparent;border-radius:0;padding:0 8px;gap:8px;justify-content:center;line-height:1;font-size:13.5px!important}
 body.mcp-modal .mcp-side-nav svg{width:17px!important;height:17px!important}
-body.mcp-modal .list{padding:0;background:var(--page);min-width:0;grid-column:1;grid-row:3;border-radius:11px;scrollbar-color:var(--muted) transparent;margin:12px!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin!important;min-height:0!important}
+body.mcp-modal .mcp-tab-label{position:relative;display:flex;align-items:center;height:100%}
+body.mcp-modal .mcp-side-nav button:focus:not(:focus-visible){outline:none}
+body.mcp-modal .mcp-side-nav button:focus-visible{outline:2px solid var(--mcp-accent);outline-offset:-3px;border-radius:5px}
+body.mcp-modal .list{padding:0;background:var(--page);min-width:0;grid-column:1;grid-row:3;border-radius:11px;scrollbar-color:var(--muted) transparent;margin:12px!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:auto!important;min-height:0!important}
 body.mcp-modal .list::-webkit-scrollbar{height:6px;display:block!important;width:8px!important}
-body.mcp-modal .mcpview{gap:14px;min-width:0;margin:0 auto;display:flex;flex-direction:column;justify-content:flex-start!important;max-width:970px;padding:18px clamp(20px,3vw,36px) 16px!important;box-sizing:border-box;height:auto!important;max-height:none!important;overflow:visible!important}
+body.mcp-modal.guide-page .list{overflow:hidden!important}
+body.mcp-modal .mcpview{gap:14px;min-width:0;margin:0;display:flex;flex-direction:column;justify-content:flex-start!important;max-width:none;width:100%;padding:18px clamp(20px,3vw,36px) 16px!important;box-sizing:border-box;height:auto!important;max-height:none!important;overflow:visible!important}
 body.mcp-modal .mcp-card{background:var(--page);border:none;box-shadow:none;margin:0;border-radius:20px;padding:0;max-height:none!important;overflow:visible!important}
-/* local MCP popup: title, nav and content one surface, same color as sidebar; light/dark follows --side */
-html:has(body.mcp-modal),body.mcp-modal{background:var(--side);--page:var(--side)}
-body.mcp-modal .side,body.mcp-modal .mcp-modal-head,body.mcp-modal .mcp-side-nav,body.mcp-modal .list{background:var(--side)}
-/* 使用指南页：整个窗口与 guide 正文同色（--mcp-guide-page），不再浮一块深一号的奶油底 */
-html:has(body.guide-page),body.mcp-modal.guide-page{--page:#fcfaf8}
-@media(prefers-color-scheme:dark){html:has(body.guide-page),body.mcp-modal.guide-page{--page:#242422}}
-body.mcp-modal.guide-page,body.mcp-modal.guide-page .side,body.mcp-modal.guide-page .mcp-modal-head,body.mcp-modal.guide-page .mcp-side-nav,body.mcp-modal.guide-page .list{background:var(--page)!important}
-body.mcp-modal.guide-page .list{scrollbar-color:var(--page) var(--page)}
-body.mcp-modal.guide-page .list::-webkit-scrollbar-track{background:var(--page)}
-/* local MCP popup: immersive scrollbar, same color as sidebar */
-body.mcp-modal .list{scrollbar-color:var(--side) var(--side)}
-body.mcp-modal .list::-webkit-scrollbar-track{background:var(--side)}
-body.mcp-modal .list::-webkit-scrollbar-thumb{background:var(--side);border:2px solid var(--side)}
-body.mcp-modal textarea.mcp-template{scrollbar-color:var(--side) var(--side)!important}
-body.mcp-modal textarea.mcp-template::-webkit-scrollbar-track{background:var(--side)!important}
-body.mcp-modal textarea.mcp-template::-webkit-scrollbar-thumb{background:var(--side)!important}
-body.mcp-modal .list{scrollbar-width:thin!important}
+/* MCP uses the page palette across its title, tabs and every content section. */
+html:has(body.mcp-modal),body.mcp-modal{background:var(--page)}
+body.mcp-modal .side,body.mcp-modal .mcp-modal-head,body.mcp-modal .mcp-side-nav,body.mcp-modal .list{background:var(--page)}
+body.mcp-modal .list{scrollbar-color:auto}
+body.mcp-modal .list::-webkit-scrollbar-track{background:var(--page)}
+body.mcp-modal .list::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--text) 18%,var(--page));border:2px solid var(--page);border-radius:8px}
+body.mcp-modal textarea.mcp-template{scrollbar-color:color-mix(in srgb,var(--text) 18%,var(--page)) var(--page)!important}
+body.mcp-modal textarea.mcp-template::-webkit-scrollbar-track{background:var(--page)!important}
+body.mcp-modal textarea.mcp-template::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--text) 18%,var(--page))!important}
+body.mcp-modal .list{scrollbar-width:auto!important}
 body.mcp-modal .list::-webkit-scrollbar{width:8px!important;display:block!important}
 body.mcp-modal .list::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important}
 </style></head>
@@ -439,7 +444,7 @@ body.mcp-modal .list::-webkit-scrollbar-button{display:none!important;width:0!im
   <button class="dot red" data-act="close" aria-label="关闭"><svg viewBox="0 0 8 8"><path d="M1.65 1.65 6.35 6.35M6.35 1.65 1.65 6.35"/></svg></button>
   <button class="dot green" data-act="maximize" aria-label="最大化"><svg viewBox="0 0 8 8"><path d="M1.4 3.2V1.4h1.8M4.8 6.6h1.8V4.8M1.5 1.5l1.9 1.9M4.6 4.6l1.9 1.9"/></svg></button>
 </div></div>
-  <div class="mcp-side-nav" id="mcpSideNav"><button data-sec="guide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6q1 0 1 2 0-2 2-2h5v14h-5q-2 0-2 1 0-1-2-1H3ZM10 5v13"/></svg>使用指南</button><button data-sec="status"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-6 4 12 2-6h3"/></svg>运行状态</button><button data-sec="auth"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 3 5v5q0 5 7 8 7-3 7-8V5ZM7 10l2 2 4-4"/></svg>授权</button><button data-sec="browser"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3ZM3 7h14M6 5h.2"/></svg>浏览器</button><button data-sec="coldstart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h8l3 3v11H5ZM13 3v3h3"/></svg>冷启动包</button><button data-sec="audit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10a7 7 0 1 0 2-5L3 7M3 3v4h4M10 6v4l3 2"/></svg>调用记录</button></div>
+  <div class="mcp-side-nav" id="mcpSideNav"><button data-sec="guide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6q1 0 1 2 0-2 2-2h5v14h-5q-2 0-2 1 0-1-2-1H3ZM10 5v13"/></svg><span class="mcp-tab-label">使用指南</span></button><button data-sec="status"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-6 4 12 2-6h3"/></svg><span class="mcp-tab-label">运行状态</span></button><button data-sec="auth"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 3 5v5q0 5 7 8 7-3 7-8V5ZM7 10l2 2 4-4"/></svg><span class="mcp-tab-label">授权</span></button><button data-sec="browser"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3ZM3 7h14M6 5h.2"/></svg><span class="mcp-tab-label">浏览器</span></button><button data-sec="coldstart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h8l3 3v11H5ZM13 3v3h3"/></svg><span class="mcp-tab-label">冷启动包</span></button><button data-sec="audit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10a7 7 0 1 0 2-5L3 7M3 3v4h4M10 6v4l3 2"/></svg><span class="mcp-tab-label">调用记录</span></button></div>
   <div class="nav">
     <div class="row" data-act="new"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg><span>新聊天</span></div>
     <div class="row" data-act="search"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M16 16l-3.8-3.8"/></svg><span>搜索</span></div>
@@ -473,7 +478,7 @@ const pageParams=new URLSearchParams(location.search);
 const MCP_MODAL=pageParams.get('mcp')==='1';
 if(MCP_MODAL)document.body.classList.add('mcp-modal');
 let mcpSection='status';let mcpTemplate='';let mcpTplEditing=false;let mcpTplHeight=520;
-let mcpOpen=MCP_MODAL,mcpStatus=null,mcpCfg=null,mcpMsg='',mcpPollTimer=null,mcpTsGuide=false;
+let mcpOpen=MCP_MODAL,mcpStatus=null,mcpCfg=null,mcpMsg='',mcpPollTimer=null,mcpTsGuide=false,mcpCfGuide=false;
 let editingId='';
 let harvestOpen=false,hvTimer=null,hvStatus=null,hvBank=null;
 const hvForm={count:1,rounds:3,interval:3000,until:false,mode:'any',rename:true,targets:[]};
@@ -842,7 +847,7 @@ function renderMcpView(){
   if(mcpSection==='guide'){
     document.body.classList.add('guide-page');
     list.style.background='transparent';
-    list.innerHTML='<iframe title="Arena Worker 使用指南" src="guide.html" style="width:100%;height:calc(100vh - 96px);min-height:400px;border:0;background:transparent"></iframe>';
+    list.innerHTML='<iframe title="Arena Worker 使用指南" src="guide.html" style="display:block;width:100%;height:100%;min-height:0;border:0;background:transparent"></iframe>';
     document.querySelectorAll('#mcpSideNav button').forEach(b=>b.classList.toggle('on',b.dataset.sec==='guide'));
     return;
   }
@@ -868,16 +873,22 @@ function renderMcpView(){
     +(()=>{const mode=tun.mode||cfg.tunnelMode||'cf';const ts=tun.tailscale||{};
       const tsBadge=tun.switching&&tun.switching.to==='tailscale'?'切换中…':mode==='tailscale'&&tun.running?'运行中':!ts.installed?'未安装':!ts.loggedIn?'未登录':mode==='tailscale'?'当前方式':'已登录';
       const rows=[
-        ['cf','Cloudflare','<svg viewBox="0 0 24 24"><path d="M7 18h9.5a4 4 0 0 0 .8-7.9A6 6 0 0 0 5.6 12 3.5 3.5 0 0 0 7 18z"/></svg>',tun.switching&&tun.switching.to==='cf'?'切换中…':mode==='cf'?(tun.running?'运行中':'当前方式'):'临时地址','临时地址，零配置，冷启动包每次带新地址。',true],
+        ['cf','Cloudflare','<svg viewBox="0 0 24 24"><path d="M7 18h9.5a4 4 0 0 0 .8-7.9A6 6 0 0 0 5.6 12 3.5 3.5 0 0 0 7 18z"/></svg>',tun.switching&&tun.switching.to==='cf'?'切换中…':mode==='cf'?(tun.running?'运行中':'当前方式'):(cfg.cfTunnelName?'命名隧道':'临时地址'),'快速隧道零配置但可能被 Cloudflare 限流（HTTP 429）；命名隧道需 Cloudflare 账号和域名，稳定不限流。',true],
         ['tailscale','Tailscale','<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.2 7.2 10.4 15.8M15.8 7.2 13.6 15.8M8.4 6h7.2"/></svg>',tsBadge,'固定 ts.net 地址，不用域名，冷启动包发一次长期能用。'+(ts.dnsName?' 当前设备 '+ts.dnsName+(ts.port?(':'+ts.port):''):'') ,true],
         ['server','直达服务器','<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>',tun.switching&&tun.switching.to==='server'?'切换中…':mode==='server'&&tun.running?'运行中':(tun.server&&tun.server.hasKey&&tun.server.url)?'已配置':'未配置','自有服务器中转，固定地址，冷启动包发一次长期能用。'+((tun.server&&tun.server.url)?' '+tun.server.url:''),true]];
-      return rows.map(r=>'<div class="mcp-tun-row'+(mode===r[0]?' sel':r[5]&&!tun.switching?' clickable':' soon')+'"'+(r[5]&&!tun.switching?' data-mcp="tunnel-'+r[0]+'"':'')+'><span class="mcp-tun-dot"></span><span class="mcp-tun-ico">'+r[2]+'</span><div class="mcp-tun-main"><div class="mcp-tun-name">'+escHtml(r[1])+'<span class="mcp-badge'+(mode===r[0]?'':' off')+'">'+escHtml(r[3])+'</span></div><div class="mcp-tun-desc">'+escHtml(r[4])+'</div></div>'+(r[0]==='tailscale'?'<button class="mcp-browser-btn" data-mcp="ts-guide">使用方法</button>' :'')+'</div>').join('')
+      return rows.map(r=>'<div class="mcp-tun-row'+(mode===r[0]?' sel':r[5]&&!tun.switching?' clickable':' soon')+'"'+(r[5]&&!tun.switching?' data-mcp="tunnel-'+r[0]+'"':'')+'><span class="mcp-tun-dot"></span><span class="mcp-tun-ico">'+r[2]+'</span><div class="mcp-tun-main"><div class="mcp-tun-name">'+escHtml(r[1])+'<span class="mcp-badge'+(mode===r[0]?'':' off')+'">'+escHtml(r[3])+'</span></div><div class="mcp-tun-desc">'+escHtml(r[4])+'</div></div>'+(r[0]==='tailscale'?'<button class="mcp-browser-btn" data-mcp="ts-guide">使用方法</button>' :r[0]==='cf'?'<button class="mcp-browser-btn" data-mcp="cf-guide">使用方法</button>':'')+'</div>').join('')
       +(mcpTsGuide?'<div class="mcp-ts-guide"><h3>Tailscale 使用方法<span>装一次，之后自动</span></h3><div class="mcp-ts-steps">'
         +'<div class="mcp-ts-step"><b><i>1</i>下载安装</b><p>官网下载 Windows 版，安装后打开。</p><button class="mcp-ts-btn" data-mcp="ts-download">下载 Tailscale</button></div>'
         +'<div class="mcp-ts-step"><b><i>2</i>注册登录</b><p>点 Log in 登录，看到 Connected 即可。</p><button class="mcp-ts-btn" data-mcp="ts-admin">打开网页后台</button></div>'
         +'<div class="mcp-ts-step"><b><i>3</i>允许 Funnel</b><p>网页后台点 Enable Funnel，只需一次；没提示就跳过。</p><button class="mcp-ts-btn" data-mcp="ts-admin">允许 Funnel</button></div>'
         +'<div class="mcp-ts-step"><b><i>4</i>工作台自动开启</b><p>选中 Tailscale，自动开 Funnel，固定地址不用重发包。</p><div class="mcp-ts-auto">自动完成，无需操作</div></div>'
         +'</div></div>':'')
+      +(mcpCfGuide?'<div class="mcp-ts-guide mcp-cf-guide"><h3>Cloudflare 使用方法<span>快速隧道被限流时用命名隧道</span></h3><div class="mcp-ts-steps">'
+        +'<div class="mcp-ts-step"><b><i>1</i>快速隧道（零配置）</b><p>选中 Cloudflare 自动申请临时地址。当前出口被 Cloudflare 按 IP 限流（HTTP 429）时会失败，等冷却或换网络可恢复。</p></div>'
+        +'<div class="mcp-ts-step"><b><i>2</i>命名隧道（需账号+域名，稳定）</b><p>需要 Cloudflare 账号和已托管的域名。在命令行执行：</p><div class="mcp-ts-code">cloudflared tunnel login<br>cloudflared tunnel create arena-worker<br>cloudflared tunnel route dns arena-worker arena.你的域名.com</div></div>'
+        +'<div class="mcp-ts-step"><b><i>3</i>填入工作台</b><p>把隧道名和公网域名填下面两个框，保存后选中 Cloudflare 即走命名隧道。</p>'
+        +'<div class="mcp-cf-fields"><label>隧道名<input id="mcpCfTunnelName" type="text" value="'+escHtml(cfg.cfTunnelName||'')+'" placeholder="如 arena-worker"></label><label>公网域名<input id="mcpCfPublicUrl" type="text" value="'+escHtml(cfg.cfPublicUrl||'')+'" placeholder="https://arena.你的域名.com"></label></div>'
+        +'<div class="mcp-actions"><button class="mcp-btn" data-mcp="cf-save">保存</button></div></div></div></div>':'')
       ;
     })()
     +'<div class="mcp-actions"><button class="mcp-btn" data-mcp="start"'+((st.running||st.starting)?' disabled':'')+'>启动公网</button>'
@@ -963,6 +974,11 @@ function renderMcpView(){
 async function handleMcpAction(act,browserArg){
   try{
     if(act==='ts-guide'){mcpTsGuide=!mcpTsGuide;}
+    else if(act==='cf-guide'){mcpCfGuide=!mcpCfGuide;renderMcpView();}
+    else if(act==='cf-save'){const tn=($('#mcpCfTunnelName')||{}).value?$('#mcpCfTunnelName').value.trim():'',pu=($('#mcpCfPublicUrl')||{}).value?$('#mcpCfPublicUrl').value.trim():'';
+      mcpMsg='保存中…';renderMcpView();
+      try{const r=await bridge.invoke('mcp-settings-save',{cfTunnelName:tn,cfPublicUrl:pu});mcpCfg=r.settings;mcpStatus=await bridge.invoke('mcp-status');
+        mcpMsg=tn?('✓ 已保存命名隧道：'+tn+(pu?' @ '+pu:'，还差公网域名')):'已清除命名隧道配置，回到快速隧道';}catch(e){mcpMsg='保存失败：'+errMsg(e);}renderMcpView();}
     else if(act==='ts-download'||act==='ts-admin'){const r=await bridge.invoke('mcp-open-url',{kind:act});mcpMsg=r.msg||'已打开';}
     else if(act==='tunnel-cf'||act==='tunnel-tailscale'||act==='tunnel-server'){const mode=act==='tunnel-tailscale'?'tailscale':act==='tunnel-server'?'server':'cf';const label=m=>m==='tailscale'?'Tailscale':m==='server'?'直达服务器':'Cloudflare';mcpMsg='正在切换到 '+label(mode)+'…';renderMcpView();mcpStatus=await bridge.invoke('mcp-tunnel-mode',{mode});mcpCfg=mcpStatus.settings;const doneMode=(mcpStatus.tunnel||{}).mode;mcpMsg=doneMode!==mode?('切换未生效，仍是 '+label(doneMode)):('已切到 '+label(mode)+'，冷启动包地址已同步为 '+((mcpStatus.tunnel||{}).publicUrl||'')+(mode==='cf'?'（CF 地址变了需重发冷启动包）':'（固定地址，旧包不用重发）'));startMcpPoll();}
     else if(act==='start'){mcpMsg='正在启动公网隧道（约 10-20 秒）…';renderMcpView();mcpStatus=await bridge.invoke('mcp-start');mcpMsg='已启动，可发送冷启动包';startMcpPoll();}

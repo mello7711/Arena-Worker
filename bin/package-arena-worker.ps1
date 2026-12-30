@@ -1,9 +1,11 @@
-# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
+﻿# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
 # Whitelist-only staging assembly + desensitization scan + manifest + portable zip.
 # Never copies .arena-gui (except the mihomo.exe binary into bundled\), mcp cache,
 # *.bak*, screenshots, tmp/patch scripts, test/, or dev node_modules.
 param(
   [string]$OutputDir = '',
+  [string]$SourceRoot = '',
+  [string]$CodeRoot = '',
   [string]$NodeExe = 'C:\Program Files\nodejs\node.exe',
   [string]$MihomoExe = '',
   [switch]$ScanOnly,
@@ -12,10 +14,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = if ($SourceRoot) { [IO.Path]::GetFullPath($SourceRoot) } else { Split-Path $PSScriptRoot -Parent }
+if (-not $CodeRoot) { $CodeRoot = $Root }
+$CodeRoot = [IO.Path]::GetFullPath($CodeRoot)
 if (-not $OutputDir) { $OutputDir = Join-Path $Root 'dist' }
+$OutputDir = [IO.Path]::GetFullPath($OutputDir)
 if (-not $MihomoExe) { $MihomoExe = Join-Path $Root '.arena-gui\tools\mihomo.exe' }
-$pkg = Get-Content (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json
+$pkg = Get-Content (Join-Path $CodeRoot 'package.json') -Raw | ConvertFrom-Json
 $Version = $pkg.version
 $StageParent = Join-Path $OutputDir "staging-$Version"
 $Stage = Join-Path $StageParent 'ArenaWorker'
@@ -44,7 +49,8 @@ function Test-Excluded($name) {
   return ($name -match '\.bak' -or $name -eq '__pycache__' -or $name -match '\.pyc$')
 }
 function Copy-Tree($srcRel, $dstRel) {
-  $src = Join-Path $Root $srcRel; $dst = Join-Path $Stage $dstRel
+  $treeRoot = if ($TreeDirs -contains $srcRel) { $CodeRoot } else { $Root }
+  $src = Join-Path $treeRoot $srcRel; $dst = Join-Path $Stage $dstRel
   if (-not (Test-Path $src)) { throw "missing source dir: $srcRel" }
   $files = Get-ChildItem $src -Recurse -File -Force | Where-Object {
     -not (Test-Excluded $_.Name) -and $_.FullName -notmatch '\\__pycache__\\'
@@ -66,15 +72,15 @@ function Copy-One($srcAbs, $dstRel, $label) {
 }
 
 # ---------- assemble ----------
-if (Test-Path $StageParent) { Remove-Item $StageParent -Recurse -Force }
+if (Test-Path $StageParent) { throw 'Staging directory already exists. Choose a new OutputDir; existing files will not be deleted.' }
 [IO.Directory]::CreateDirectory($Stage) | Out-Null
 Log "Arena Worker packaging version=$Version root=$Root stage=$Stage"
-foreach ($f in $DesktopFiles) { Copy-One (Join-Path $Root "desktop\$f") "desktop\$f" "desktop/$f" }
+foreach ($f in $DesktopFiles) { Copy-One (Join-Path $CodeRoot "desktop\$f") "desktop\$f" "desktop/$f" }
 foreach ($d in $TreeDirs) { Copy-Tree $d $d }
 foreach ($m in $ProdModules) { Copy-Tree "node_modules\$m" "node_modules\$m" }
 Copy-Tree 'node_modules\electron\dist' 'node_modules\electron\dist'
 Copy-One (Join-Path $Root 'upstream-docs\NOTICE.md') 'UPSTREAM-NOTICE.md' 'upstream license'
-foreach ($f in $RootFiles) { Copy-One (Join-Path $Root $f) $f $f }
+foreach ($f in $RootFiles) { Copy-One (Join-Path $CodeRoot $f) $f $f }
 Copy-One $NodeExe 'runtime\node.exe' 'node runtime'
 Copy-One (Join-Path $Root 'desktop\mcp-runtime\bin\cloudflared.exe') 'desktop\mcp-runtime\bin\cloudflared.exe' 'cloudflared'
 foreach ($u in 'uv.exe','uvx.exe','uvw.exe') {
@@ -119,7 +125,7 @@ the program and shortcuts; your `.arena-gui` data is kept unless you pass
 ## Requirements
 
 - Windows 10/11 x64. No system Node.js needed (bundled `runtime\node.exe`).
-- A Chromium browser (Chrome or Edge) already installed, for login flows.
+- Workbench login uses bundled Chromium. Chrome or Edge is only required for external-browser extension control.
 - Network access on first MCP use: uv downloads MCP tool packages into
   `desktop\mcp-runtime\cache` (not shipped, rebuilt locally).
 

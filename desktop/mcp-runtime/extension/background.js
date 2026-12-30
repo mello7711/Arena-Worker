@@ -2,10 +2,9 @@
 // 目标：让 AI 真的能操作网页，而不是只能看。
 // v3 新增：Shadow DOM 穿透 / 页面元素快照 / 批量填表 / 点击后等待 / 原生弹窗自动处理 / 统一分组
 const PORT = 18800;
-const BRIDGE_VERSION = "18";
-const GROUP_NAME = "Arena ▸ 自动";
-const LEGACY_GROUPS = ["Arena 自动", "Arena", "ArenaMCP"];
-const GROUP_COLOR = "purple";
+const BRIDGE_VERSION = "19";
+importScripts("task-groups.js");
+const arenaTaskGroups = createArenaTaskGrouper(chrome);
 let ws = null;
 let retry = 0;
 
@@ -706,27 +705,6 @@ async function shot(tabId) {
   } finally { chrome.debugger.detach(target).catch(() => {}); }
 }
 
-async function findArenaGroup() {
-  try {
-    const all = await chrome.tabGroups.query({});
-    const exact = all.find((g) => g.title === GROUP_NAME);
-    if (exact) return exact.id;
-    const legacy = all.find((g) => LEGACY_GROUPS.indexOf(g.title) >= 0);
-    if (legacy) { await chrome.tabGroups.update(legacy.id, { title: GROUP_NAME, color: GROUP_COLOR }); return legacy.id; }
-  } catch (e) {}
-  return null;
-}
-
-async function ensureGroup(tabId) {
-  try {
-    const gid = await findArenaGroup();
-    if (gid !== null) { await chrome.tabs.group({ tabIds: [tabId], groupId: gid }); return gid; }
-    const ng = await chrome.tabs.group({ tabIds: [tabId] });
-    await chrome.tabGroups.update(ng, { title: GROUP_NAME, color: GROUP_COLOR });
-    return ng;
-  } catch (e) { return null; }
-}
-
 async function listTabs() {
   const ts = await chrome.tabs.query({});
   const groups = {};
@@ -785,14 +763,15 @@ async function handle(m) {
           try { win = await chrome.windows.create({ url: d.url || "about:blank", incognito: true }); }
           catch (e) { throw new Error("incognito failed: " + (e && e.message || e) + " - enable Allow in Incognito for Arena Bridge in chrome://extensions"); }
           const it = (win.tabs && win.tabs[0]) || null;
-          out = { tabId: it ? it.id : null, windowId: win.id, incognito: true, url: d.url || "about:blank" };
+          const group = it ? await arenaTaskGroups.group([it.id], d) : null;
+          out = { tabId: it ? it.id : null, windowId: win.id, incognito: true, url: d.url || "about:blank", group };
           break;
         }
         const t = await chrome.tabs.create({ url: d.url || "about:blank", active: false });
         await settle(t.id, 8000);
-        if (d.group !== false) await ensureGroup(t.id);
+        const group = d.group !== false ? await arenaTaskGroups.group([t.id], d) : null;
         const t2 = await chrome.tabs.get(t.id).catch(() => t);
-        out = { tabId: t.id, url: (t2 && t2.url) || d.url, title: (t2 && t2.title) || "" };
+        out = { tabId: t.id, url: (t2 && t2.url) || d.url, title: (t2 && t2.title) || "", group };
         break;
       }
       case "tabs.close": await chrome.tabs.remove(Number(d.tabId)); out = true; break;
@@ -802,12 +781,7 @@ async function handle(m) {
         out = true; break;
       }
       case "tabs.group": {
-        const ids = (d.tabIds || []).map(Number);
-        let gid = d.groupId || await findArenaGroup();
-        if (gid) { await chrome.tabs.group({ tabIds: ids, groupId: Number(gid) }); gid = Number(gid); }
-        else { gid = await chrome.tabs.group({ tabIds: ids }); }
-        if (d.name) await chrome.tabGroups.update(gid, { title: d.name, color: d.color || GROUP_COLOR });
-        out = { groupId: gid, count: ids.length, name: d.name || GROUP_NAME };
+        out = await arenaTaskGroups.group((d.tabIds || []).map(Number), d);
         break;
       }
       case "tabs.ungroup": { await chrome.tabs.ungroup((d.tabIds || []).map(Number)); out = true; break; }

@@ -13,7 +13,7 @@ const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { ControlSession } = require('./control-session.cjs');
 const { createRotatingLog } = require('./rotating-log.cjs');
-const BROWSER_BRIDGE_VERSION = 18;
+const BROWSER_BRIDGE_VERSION = 19;
 const DEFAULT_SETTINGS = {
   gatewayPort: 18800,
   windowsPort: 8765,
@@ -51,10 +51,11 @@ function needsControlSession(name, args) {
   if (name === 'browser_status' || (name === 'browser_tabs' && (!args?.action || args.action === 'list'))) return false;
   return isCapsuleTool(name) || name === 'App';
 }
+const TASK_GROUP_SCHEMA = {task:{type:'string',description:'当前任务的简短中文名称，例如：调研浏览器自动化。新任务首次开页时填写，后续保持一致；不要包含账号或令牌'},taskId:{type:'string',description:'任务稳定标识；同一任务保持一致，不同任务使用不同值'},icon:{anyOf:[{type:'string'},{type:'boolean',enum:[false]}],description:'可选单个小图标；省略时按任务少量自动配图标，false 不加图标'},color:{type:'string',enum:['grey','blue','red','yellow','green','pink','purple','cyan','orange']}};
 const BROWSER_TOOLS = [
   { name: 'browser_status', description: '查看浏览器扩展连接状态', inputSchema: { type: 'object', properties: {} } },
-  { name: 'browser_tabs', description: '列出/新建/切换/关闭/分组真实浏览器标签页。action: list | new | activate | close | group。activate 携带 tabId，将目标标签及其浏览器窗口切到前台，适合需要看见操作的任务；new 新开后台标签并自动加入 Arena 标签组；incognito:true 开无痕窗口，需扩展无痕权限；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'new', 'activate', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
-  { name: 'browser_navigate', description: '在我已登录的真实浏览器打开指定 URL：带 tabId 在该标签打开，不带则新开标签并自动加入 Arena 标签组', inputSchema: { type: 'object', properties: { url: { type: 'string' }, tabId: { type: 'number' } }, required: ['url'] } },
+  { name: 'browser_tabs', description: '列出/新建/切换/关闭/分组真实浏览器标签页。action: list | new | activate | close | group。activate 携带 tabId，将目标标签及其浏览器窗口切到前台，适合需要看见操作的任务；new 新开后台标签；新任务首次调用时提供 task/taskId，后续同任务保持一致，自动复用任务分组（可选 icon）；incognito:true 开无痕窗口，需扩展无痕权限；group 把 tabIds 分组，可传 name/color', inputSchema: { type: 'object', properties: { ...TASK_GROUP_SCHEMA, action: { type: 'string', enum: ['list', 'new', 'activate', 'close', 'group'] }, url: { type: 'string' }, incognito: { type: 'boolean' }, tabId: { type: 'number' }, tabIds: { type: 'array', items: { type: 'number' } }, name: { type: 'string' }, color: { type: 'string' } } } },
+  { name: 'browser_navigate', description: '在我已登录的真实浏览器打开指定 URL：带 tabId 在该标签打开，不带则新开标签并自动按任务分组；创建新任务页面时提供 task/taskId，可选 icon', inputSchema: { type: 'object', properties: { ...TASK_GROUP_SCHEMA, url: { type: 'string' }, tabId: { type: 'number' } }, required: ['url'] } },
   { name: 'browser_move', description: '在浏览器视口内移动光标并悬停，不移动 Windows 系统鼠标。x/y 为网页 CSS 像素；path 可选 auto、straight（直线）、arc（弧线）', inputSchema: { type: 'object', properties: { tabId: { type: 'integer' }, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 }, path: { type: 'string', enum: ['auto','straight','arc'] } }, required: ['tabId','x','y'] } },
   { name: 'browser_click', description: '按 CSS/text=选择器点击，或提供 tabId+x+y 按视口 CSS 坐标真实点击（支持封闭 Shadow 页面）。两种方式二选一', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 }, path: { type: 'string', enum: ['auto','straight','arc'] } }, anyOf: [{ required: ['selector'] },{ required: ['tabId','x','y'] }] } },
   { name: 'browser_type', description: '向输入框输入文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, selector: { type: 'string' }, text: { type: 'string' } }, required: ['selector', 'text'] } },
@@ -99,7 +100,7 @@ const DEFAULT_COLDSTART_TEMPLATE = [
   '   URL: {{BASE}}/browser/mcp',
   '   工具：{{BROWSER_TOOLS}}',
   '   用法：这是我真实开着的浏览器（不是新开的隔离浏览器）。先 browser_status 确认扩展已连接；browser_tabs action=list 看现有标签和分组。需要看见操作时，用 browser_tabs action=activate + tabId 把目标标签及浏览器窗口切到前台。',
-  '   新开网页用 browser_tabs action=new + url，新标签会自动进 Arena 标签组（已有组就加入该组）；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。',
+  '   新开网页用 browser_tabs action=new + url，新标签按任务分组：提供简短 task、稳定 taskId，可选 icon；同任务保持 taskId 一致；无痕窗口 action=new + incognito:true（需开启扩展无痕权限，未开启返回明确错误）；也可再用 action=group 把指定 tabIds 分组并命名/设色，action=close 关标签。',
   '   在已有标签打开网址用 browser_navigate（带 tabId 就在该标签打开，不带就新开并自动分组）；读正文 browser_read，点击 browser_click（CSS 选择器或 text=文案），输入 browser_type，滚动 browser_scroll，截图 browser_take_screenshot。不要乱关我原有的标签。',
   '',
   '调用规则：',
@@ -545,6 +546,8 @@ class McpManager {
     url=String(url||'');
     if(mode==='tailscale') return /^https:\/\/[^/]+\.ts\.net(:\d+)?$/i.test(url);
     if(mode==='server') return !!url && url === String(this.settings.serverUrl||'').replace(/\/+$/,'');
+    // CF：命名隧道（配置了隧道名+公网域名）时只认配置的公网域名；否则是快速隧道临时地址
+    if(mode==='cf' && this.settings.cfTunnelName) return !!url && url === String(this.settings.cfPublicUrl||'').replace(/\/+$/,'');
     return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(url);
   }
   _committedUrl(){ return this._urlMatchesMode(this.settings.tunnelMode,this.publicUrl)?this.publicUrl:''; }
@@ -588,13 +591,13 @@ class McpManager {
   }
   async _verifyPublicHealth(url,timeoutMs=25000,mode=''){
     const deadline=Date.now()+timeoutMs;
-    // tailscale：本机直连走 tailnet/hairpin，云端走 Funnel 公网入口，两条路不一样；代理出口通才算真通。
-    // 代理不在时退回直连（不因没代理误杀）。其余方式直连本身就经 TUN/公网，任一通即可。
+    // tailscale：ts.net 的 Funnel 域名解析到公网入口 IP，本机直连走的就是公网路径，命中即证明云端可达；
+    // 代理出口作为交叉验证（不同出口的回连），两条路任一通即算通，不因代理不通误杀切换。
+    // 其余方式直连本身就经公网，同样任一通即可。
     const proxyUp = await this._portOpen(7890, 600).catch(()=>false);
     while(Date.now()<deadline){
-      if(mode==='tailscale' && proxyUp){ if(await this._healthOnce(url,true)) return true; }
-      else if(await this._healthOnce(url,false)) return true;
-      else if(proxyUp && await this._healthOnce(url,true)) return true;
+      if(await this._healthOnce(url,false)) return true;
+      if(proxyUp && await this._healthOnce(url,true)) return true;
       await sleep(1500);
     }
     return false;
@@ -617,6 +620,9 @@ class McpManager {
     next.authDir = String(next.authDir || '').trim();
     if (next.authDirMode === 'folder' && !next.authDir) next.authDirMode = 'all';
     next.authApproveDangerous = next.authApproveDangerous !== false;
+    next.cfTunnelName = String(next.cfTunnelName || '').trim();
+    next.cfPublicUrl = String(next.cfPublicUrl || '').trim().replace(/\/+$/, '');
+    if (next.cfTunnelName && !/^https:\/\/[^\s/]+$/i.test(next.cfPublicUrl)) throw new Error('命名隧道需要同时填写 https:// 公网域名');
     this.settings = next;
     // 授权设置保存即作用于单 token：按所选时长从保存时刻重新计时（续期不用重发包）
     if (['authDuration','authDirMode','authDir','authApproveDangerous'].some(k => k in patch)) this._retimeToken();
@@ -1078,8 +1084,8 @@ class McpManager {
           `- ${i}: ${t.title || '(untitled)'} (${t.url})${t.active ? ' [active]' : ''}${t.group ? ' [group=' + t.group + ']' : ''} tabId=${t.tabId}`).join('\n');
       }
       if (action === 'new') {
-        const r = await this._sendExt('tabs.new', { url: a.url || 'about:blank', incognito: !!a.incognito }, 45000);
-        return '### Result\n- created tabId=' + r.tabId + ' ' + (a.url || 'about:blank');
+        const r = await this._sendExt('tabs.new', { url: a.url || 'about:blank', incognito: !!a.incognito, task:a.task, taskId:a.taskId, icon:a.icon, color:a.color }, 45000);
+        return '### Result\n- created tabId=' + r.tabId + ' ' + (a.url || 'about:blank') + (r.group ? '\n- group=' + r.group.name : '');
       }
       if (action === 'close') { await this._sendExt('tabs.close', { tabId: Number(a.tabId) }); return '### Result\n- closed tabId=' + a.tabId; }
       if (action === 'activate') {
@@ -1088,7 +1094,7 @@ class McpManager {
         return '### Result\n- activated tabId=' + a.tabId;
       }
       if (action === 'group') {
-        const r = await this._sendExt('tabs.group', { tabIds: a.tabIds || [Number(a.tabId)], name: a.name, color: a.color });
+        const r = await this._sendExt('tabs.group', { tabIds: a.tabIds || [Number(a.tabId)], name: a.name, color: a.color, task:a.task, taskId:a.taskId, icon:a.icon });
         return '### Result\n- groupId=' + r.groupId + ' name=' + (r.name || a.name || 'Arena');
       }
       throw new Error('bad tabs action: ' + action);
@@ -1096,7 +1102,7 @@ class McpManager {
     if (name === 'browser_navigate') {
       let tabId = a.tabId;
       if (!tabId) {
-        const created = await this._sendExt('tabs.new', { url: a.url }, 45000);
+        const created = await this._sendExt('tabs.new', { url: a.url, task:a.task, taskId:a.taskId, icon:a.icon, color:a.color }, 45000);
         const text = await this._sendExt('read', { tabId: Number(created.tabId) }).catch(() => '');
         return '### Page\n- URL: ' + a.url + '\n- tabId: ' + created.tabId + '（新标签，已自动分组）\n### Text\n' + this._fmtOut(text).slice(0, 4000);
       }
@@ -1756,22 +1762,29 @@ class McpManager {
   }
   async startCloudflared(opts = {}) {
     const gen = opts.gen != null ? opts.gen : this._tunnelGen;
+    const named = !!String(this.settings.cfTunnelName||'').trim();
     if (this.cloudflared && this.cloudflared.exitCode === null && this._committedUrl() && this.settings.tunnelMode==='cf' && !opts.forceNew) { this._compOk('cloudflared'); return this.publicUrl; }
     if (this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl && this._urlMatchesMode('cf',this._cfUrl) && !opts.forceNew) { this._compOk('cloudflared'); return this._cfUrl; }
-    if (Date.now() < (this._cfRateLimitedUntil || 0)) { const mins = Math.max(1, Math.ceil((this._cfRateLimitedUntil - Date.now()) / 60000)); const e = new Error('Cloudflare 临时隧道限流（HTTP 429），冷却中约 ' + mins + ' 分钟，不反复重试；请用 Tailscale/直达服务器'); this._compFail('cloudflared', e); throw e; }
+    if (named && !String(this.settings.cfPublicUrl||'').trim()) { const e = new Error('命名隧道需要同时填写公网域名：点 Cloudflare「使用方法」填写'); this._compFail('cloudflared', e); throw e; }
+    // 快速隧道被 Cloudflare 按 IP 限流（429）才进入冷却；命名隧道走账号凭据，不受限流影响
+    if (!named && Date.now() < (this._cfRateLimitedUntil || 0)) { const mins = Math.max(1, Math.ceil((this._cfRateLimitedUntil - Date.now()) / 60000)); const e = new Error('Cloudflare 临时隧道限流（HTTP 429），冷却中约 ' + mins + ' 分钟，不反复重试；请用 Tailscale/直达服务器，或按 Cloudflare「使用方法」配置命名隧道'); this._compFail('cloudflared', e); throw e; }
     if (opts.forceNew && this.cloudflared && this.cloudflared.exitCode === null) { await this._killChild('cloudflared'); this._cfUrl = ''; }
     await this._killStale('cloudflared');
+    // Let cloudflared resolve named tunnels and UUID credentials in its standard config directory.
     return new Promise((resolve, reject) => {
       const exe = path.join(this.runtimeDir, 'bin', 'cloudflared.exe');
       if (!fs.existsSync(exe)) { const e = new Error('缺少 cloudflared.exe：' + exe); this._compFail('cloudflared', e); reject(e); return; }
       if (this.cloudflared && this.cloudflared.exitCode === null && this._cfUrl && !opts.forceNew) { resolve(this._cfUrl); return; }
       this.cloudflaredLog = '';
-      const args = ['tunnel', '--url', 'http://127.0.0.1:' + this.settings.gatewayPort, '--no-autoupdate', '--protocol', 'http2'];
+      const gateway = 'http://127.0.0.1:' + this.settings.gatewayPort;
+      const args = named
+        ? ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', gateway, 'run', String(this.settings.cfTunnelName).trim()]
+        : ['tunnel', '--url', gateway, '--no-autoupdate', '--protocol', 'http2'];
       const child = spawn(exe, args, { cwd: this.runtimeDir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       this.cloudflared = child;
       this._cfStartedAt = Date.now();
       this._comp.cloudflared.state = 'starting';
-      this._compLog('cloudflared', 'starting', 'pid=' + child.pid);
+      this._compLog('cloudflared', 'starting', 'pid=' + child.pid + (named ? ' (named ' + this.settings.cfTunnelName + ')' : ''));
       let resolved = false;
       const timer = setTimeout(() => {
         if (resolved) return;
@@ -1789,6 +1802,13 @@ class McpManager {
         // 地址出现不算通：等 Registered tunnel connection 才算隧道真建立
         if (this._cfUrl && /Registered tunnel connection/.test(this.cloudflaredLog) && this.cloudflared === child) {
           this._cfRateLimitedUntil = 0; this._saveCfCooldown();
+          if (this.settings.tunnelMode === 'cf' && !this._switchState && gen === this._tunnelGen) this.publicUrl = this._cfUrl;
+          this._compOk('cloudflared');
+          if (!resolved) { resolved = true; clearTimeout(timer); resolve(this._cfUrl); }
+        }
+        // 命名隧道：cloudflared 不打印公网地址，用配置的域名作为已注册地址
+        if (named && !this._cfUrl && /Registered tunnel connection/.test(this.cloudflaredLog) && this.cloudflared === child) {
+          this._cfUrl = String(this.settings.cfPublicUrl).replace(/\/+$/, '');
           if (this.settings.tunnelMode === 'cf' && !this._switchState && gen === this._tunnelGen) this.publicUrl = this._cfUrl;
           this._compOk('cloudflared');
           if (!resolved) { resolved = true; clearTimeout(timer); resolve(this._cfUrl); }
@@ -2052,7 +2072,7 @@ class McpManager {
         else url = await this._guardStart('cloudflared', () => this.startCloudflared({ forceNew: false }));
         if (!this._urlMatchesMode(cand, url)) throw new Error('地址与方式不匹配：' + (url || '空'));
         const healthy = await this._verifyPublicHealth(url, cand === 'cf' ? 15000 : 25000, cand);
-        if (!healthy && cand !== 'cf') throw new Error(label(cand) + ' 地址外部 health 验证未通过：' + url);
+        if (!healthy) throw new Error(label(cand) + ' 地址外部 health 验证未通过：' + url);
         this.saveSettings({ tunnelMode: cand });
         this.publicUrl = url;
         this._compLog('tunnel', 'fallback committed', cand + ' ' + url);
@@ -2104,8 +2124,7 @@ class McpManager {
       else newUrl = await this._guardStart('cloudflared', () => this.startCloudflared({ gen, forceNew: false })); // 保温复用已有 quick tunnel，绝不为切换重建
       if (!this._urlMatchesMode(mode, newUrl)) throw new Error('新隧道返回地址与方式不匹配：' + (newUrl || '空'));
       const healthy = await this._verifyPublicHealth(newUrl, mode === 'cf' ? 15000 : 25000, mode);
-      if (!healthy && mode !== 'cf') throw new Error(label(mode) + ' 地址外部 health 验证未通过：' + newUrl);
-      if (!healthy) this._compLog('tunnel', 'public health probe inconclusive (tunnel registered, local gateway ok)', newUrl);
+      if (!healthy) throw new Error(label(mode) + ' 地址外部 health 验证未通过：' + newUrl);
       if (gen !== this._tunnelGen) throw new Error('切换已被更新的操作取代');
       // 2) 验证成功才一次性提交：方式 + 地址同时生效
       this.saveSettings({ tunnelMode: mode });

@@ -1,10 +1,20 @@
-param([string]$Version='1.1.1',[string]$PayloadZip='',[string]$OutExe='')
+﻿param([string]$Version='1.1.1',[string]$PayloadZip='',[string]$OutExe='')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!$PayloadZip){$PayloadZip=Join-Path $root "dist\Arena-Worker-$Version-win-x64.zip"}
 if(!$OutExe){$OutExe=Join-Path $root "dist\Arena-Worker-$Version-Setup.exe"}
 $expected=((Get-Content "$PayloadZip.sha256" -Raw) -split '\s+')[0]
 if((Get-FileHash $PayloadZip).Hash -ne $expected){throw 'Package checksum mismatch'}
+# Reject UI-only/incomplete payloads before producing a clickable installer.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $PayloadZip).Path)
+try {
+  $entries = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($entry in $archive.Entries) { [void]$entries.Add($entry.FullName.Replace('\','/')) }
+  foreach ($file in @('VERSION.txt','launch.ps1','desktop/main.cjs','desktop/package.json','desktop/guide.html','runtime/node.exe','node_modules/electron/dist/electron.exe','desktop/mcp-runtime/bin/cloudflared.exe','bundled/mihomo.exe')) {
+    if (-not $entries.Contains('ArenaWorker/' + $file)) { throw "Incomplete installer payload: missing $file" }
+  }
+} finally { $archive.Dispose() }
 # 版本号从 $Version 注入（不再写死 1.1.1.0）：取前 4 段数字补齐为 a.b.c.d
 $parts=@()
 foreach($p in ($Version -split '[^0-9]+')){ if($p -match '^\d+$' -and $parts.Count -lt 4){ $parts += [int]$p } }

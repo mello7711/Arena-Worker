@@ -31,7 +31,11 @@ test('every whitelisted desktop file exists in desktop/', () => {
 test('installer sources: version is injected at build time and the DPI manifest is wired', () => {
   const setup = fs.readFileSync(path.join(repo, 'bin/Setup.cs'), 'utf8');
   assert.ok(!/AssemblyVersion\(/.test(setup), 'Setup.cs must not hardcode AssemblyVersion (package-arena-installer.ps1 injects it from -Version)');
-  assert.match(setup, /AutoScaleMode\.Dpi/);
+  // The compact installer owns scaling explicitly; combining it with automatic
+  // DPI scaling doubles dimensions on high-DPI screens.
+  assert.match(setup, /AutoScaleMode\.None/);
+  assert.match(setup, /screen\.DpiX\s*\/\s*96F/);
+  assert.match(setup, /CompactControls\(f,uiScale\)/);
   const manifest = fs.readFileSync(path.join(repo, 'bin/Setup.manifest'), 'utf8');
   assert.match(manifest, /<dpiAware[^>]*>true<\/dpiAware>/);
   const inst = fs.readFileSync(path.join(repo, 'bin/package-arena-installer.ps1'), 'utf8');

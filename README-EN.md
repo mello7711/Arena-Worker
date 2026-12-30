@@ -46,3 +46,12 @@ the program and shortcuts; your `.arena-gui` data is kept unless you pass
 - `src\` local bridge backend, started by the desktop app on 127.0.0.1:20140
 - `runtime\node.exe` bundled Node.js; `bundled\mihomo.exe` proxy core seed
 - `MANIFEST.sha256` SHA-256 + size for every shipped file
+## Version 2.0.0
+
+See [release preparation and verification status](RELEASE-2.0.0.md). See the release notes for verified behavior and remaining limitations.
+
+- Account quotas are controlled by the platform; changing a proxy does not restore quota. Bulk mailbox import and account/environment/proxy binding remain in development.
+- Persistent Cloudflare 429 responses require a pause and network checks. A different proxy exit is not a guaranteed fix.
+- Fingerprints suggest candidates, not verified model identities. Compare pelican results and your own tasks; model routing can change.
+- The workbench includes Chromium. External Chrome/Edge control requires Arena Bridge; incognito access requires its separate extension permission.
+- Release staging excludes personal accounts, sessions, subscriptions, server credentials, tokens and logs. Local configuration remains separate.
