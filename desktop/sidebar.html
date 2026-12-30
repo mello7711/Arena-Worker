@@ -355,9 +355,6 @@ body.mcp-modal .mcp-browser-state{color:var(--text2);font-size:12px;line-height:
  .mcp-install-steps p{grid-column:2}
 }
 body.mcp-modal .side{background:var(--side);display:grid;--mcp-content-top:clamp(24px,5vh,56px);grid-template-columns:minmax(0,1fr);grid-template-rows:52px 44px minmax(0,1fr);height:100vh!important;overflow:hidden!important}
-body.mcp-modal.guide-page .side,body.mcp-modal.guide-page{background:var(--page)!important}
-body.mcp-modal.guide-page .mcp-modal-head,body.mcp-modal.guide-page .mcp-side-nav{background:var(--page)}
-body.mcp-modal.guide-page .mcp-side-nav{border-bottom-color:color-mix(in srgb,var(--text) 10%,var(--page))}
 body.mcp-modal .mcp-modal-head{display:flex;-webkit-app-region:drag;align-items:center;grid-column:1;border-bottom:0;padding:0 12px 0 24px;gap:14px}
 body.mcp-modal .mcp-modal-head h1{margin:0;flex:0 0 auto;font-weight:650;letter-spacing:normal;font-size:16px}
 body.mcp-modal .mcp-badge{padding:3px 10px;gap:5px}
@@ -419,6 +416,12 @@ body.mcp-modal .mcp-card{background:var(--page);border:none;box-shadow:none;marg
 /* local MCP popup: title, nav and content one surface, same color as sidebar; light/dark follows --side */
 html:has(body.mcp-modal),body.mcp-modal{background:var(--side);--page:var(--side)}
 body.mcp-modal .side,body.mcp-modal .mcp-modal-head,body.mcp-modal .mcp-side-nav,body.mcp-modal .list{background:var(--side)}
+/* 使用指南页：整个窗口与 guide 正文同色（--mcp-guide-page），不再浮一块深一号的奶油底 */
+html:has(body.guide-page),body.mcp-modal.guide-page{--page:#fcfaf8}
+@media(prefers-color-scheme:dark){html:has(body.guide-page),body.mcp-modal.guide-page{--page:#242422}}
+body.mcp-modal.guide-page,body.mcp-modal.guide-page .side,body.mcp-modal.guide-page .mcp-modal-head,body.mcp-modal.guide-page .mcp-side-nav,body.mcp-modal.guide-page .list{background:var(--page)!important}
+body.mcp-modal.guide-page .list{scrollbar-color:var(--page) var(--page)}
+body.mcp-modal.guide-page .list::-webkit-scrollbar-track{background:var(--page)}
 /* local MCP popup: immersive scrollbar, same color as sidebar */
 body.mcp-modal .list{scrollbar-color:var(--side) var(--side)}
 body.mcp-modal .list::-webkit-scrollbar-track{background:var(--side)}
