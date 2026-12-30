@@ -1,6 +1,6 @@
 # Arena Worker — Windows 桌面工作台
 
-[English](./README-EN.md) | **中文**
+<p align="center">🌐&nbsp;&nbsp;<a href="./README-EN.md">English</a>&nbsp;&nbsp;|&nbsp;&nbsp;<b>中文</b>&nbsp;&nbsp;|&nbsp;&nbsp;<a href="./README-JA.md">日本語</a>&nbsp;&nbsp;🌐</p>
 
 <p align="center"><img src="assets/images/Arena-Worker.png" alt="Arena Worker" width="720"></p>
 
@@ -17,13 +17,13 @@ Arena Worker 是一个 Windows 桌面工作台（Electron），内嵌 Arena 网�
 ## 快速查找
 
 - [先用起来](#先用起来)
-- [网络与代理：先检查，再切换](#网络与代理先检查再切换)
+- [网络与代理：先检查，再切换](#网络与代理常见问题)
 - [账号与模型池](#账号与模型池)
-- [鹈鹕测试与指纹测试：配合使用](#鹈鹕测试与指纹测试配合使用)
+- [鹈鹕测试与指纹测试：配合使用](#鹈鹕与指纹测试常见问题)
 - [接力：把本地 AI 的进度带过来](#接力把本地-ai-的进度带过来)
 - [本地 MCP：先设置授权，再连接模型](#本地-mcp先设置授权再连接模型)
 - [浏览器扩展：安装与无痕](#浏览器扩展安装与无痕)
-- [公网隧道：为什么云端模型能连回本机](#公网隧道为什么云端模型能连回本机)
+- [公网隧道：为什么云端模型能连回本机](#公网隧道常见问题)
 - [提交问题时怎样提供信息](#提交问题时怎样提供信息)
 
 ## 先用起来
