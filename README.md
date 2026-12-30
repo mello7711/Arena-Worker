@@ -311,6 +311,7 @@ Arena Worker 本身基于 **MIT 许可证**。第三方组件保留各自的许�
 | CPython | PSF License | Python 运行时 |
 | Mihomo | GPL-3.0 | 代理核心 |
 | Windows MCP | 见上游 LICENSE | 首次使用时由 uv 下载，不随包附带 |
+| 鹈鹕参考图与基准（`鹈鹕测试/参考/`） | **MITNC-1.0（MIT + NO CLAUDE 附加排除条款，非普通 MIT）** | 版权 JoJohanse；含对 Anthropic 等 Excluded Party 的排除条款，全文见 `鹈鹕测试/参考/LICENSE-pelican-bicycle-benchmark` |
 
 ## 🐛 反馈
 

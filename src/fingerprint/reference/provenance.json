@@ -1,6 +1,13 @@
 {
   "source": "User supplied Arena 注册助手V1.0.3.zip / Arena-numeric-5.7.6",
-  "claimed_upstream": "Ikaleio/lm-detector (MIT), per embedded header; not independently authenticated",
+  "claimed_upstream": "Ikaleio/lm-detector (MIT); npm package lmfpd-sdk declares repository git+https://github.com/Ikaleio/lm-detector.git",
+  "verification": {
+    "checked_at": "2026-12-30",
+    "github": "https://github.com/Ikaleio/lm-detector is public; GitHub now resolves the name to Ikaleio/dubias (same model-fingerprint reference-bank project) and lists the MIT license",
+    "npm_package": "lmfpd-sdk@0.2.0 installed under node_modules: package.json license=MIT, repository=git+https://github.com/Ikaleio/lm-detector.git, gitHead=1e58ed83c1cde17f88cba89560ad4d083042ae92; LICENSE header: MIT License / Copyright (c) 2026 xqy2006",
+    "bank_sha256_recomputed": "09b113c8cd46e856a41321ffb0d9674f295fba228f9afc21f9b1daa566b3996b (matches bank_sha256)",
+    "still_unverified": "bank.json numeric reference data was not re-derived from upstream and its accuracy was not reproduced; source_engine_sha256 belongs to the user-supplied archive and was not matched against the upstream repo"
+  },
   "bank_built_at": "2026-10-03T07:40:28.536363+00:00",
   "source_engine_sha256": "b6daba028bd3a06d7c81ff4418b169b5d0d7248e1bebf686bd5410dfdff95ea7",
   "bank_sha256": "09b113c8cd46e856a41321ffb0d9674f295fba228f9afc21f9b1daa566b3996b",

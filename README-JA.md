@@ -311,6 +311,7 @@ Arena Worker 自体は **MIT ライセンス** です。サードパーティ製
 | CPython | PSF License | Python ランタイム |
 | Mihomo | GPL-3.0 | プロキシのコア |
 | Windows MCP | 上流の LICENSE を参照 | 初回使用時に uv がダウンロードする。パッケージには含まれない |
+| ペリカン参照画像・ベンチマーク（`鹈鹕测试/参考/`） | **MITNC-1.0（MIT + NO CLAUDE 追加除外条項、通常の MIT ではない）** | 著作権 JoJohanse。Anthropic など Excluded Party への除外条項を含む。全文は `鹈鹕测试/参考/LICENSE-pelican-bicycle-benchmark` |
 
 ## 🐛 フィードバック
 

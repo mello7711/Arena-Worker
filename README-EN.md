@@ -31,6 +31,10 @@ the program and shortcuts; your `.arena-gui` data is kept unless you pass
 - Controlling an external browser through Arena Bridge requires Chrome or Edge and the extension.
 - Network access on first MCP use: uv downloads MCP tool packages into
   `desktop\mcp-runtime\cache` (not shipped, rebuilt locally).
+- The pelican reference images/benchmark under `鹈鹕测试\参考\` are **not** MIT:
+  they are licensed under MITNC-1.0 (MIT + NO CLAUDE exclusion, SPDX
+  `LicenseRef-MITNC-1.0`), Copyright (c) 2026 JoJohanse — see
+  `鹈鹕测试\参考\LICENSE-pelican-bicycle-benchmark`. See `UPSTREAM-NOTICE.md` and `NOTICE.md`.
 
 ## Layout
 

@@ -13,3 +13,9 @@ components keep their own licenses:
   copied to `.arena-gui\tools\` on first run; source at the link above)
 - js-yaml, argparse, playwright, playwright-core, lmfpd-sdk: see each
   package's LICENSE under `node_modules\`.
+- Pelican reference benchmark (`鹈鹕测试\参考\`, incl. index.html, images/,
+  images-zoo/): **MIT + NO CLAUDE License (MITNC-1.0)**, SPDX
+  `LicenseRef-MITNC-1.0` — **not plain MIT**. Copyright (c) 2026 JoJohanse.
+  It carries a NO CLAUDE exclusion: no rights are granted to Anthropic, PBC,
+  its affiliates, or their agents/systems. Full text:
+  `鹈鹕测试\参考\LICENSE-pelican-bicycle-benchmark`.
