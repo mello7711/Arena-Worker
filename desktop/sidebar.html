@@ -834,11 +834,11 @@ document.addEventListener('click',()=>document.querySelectorAll('.cdd.open').for
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.cdd.open').forEach(x=>x.classList.remove('open'));});
 function renderMcpView(){
   if(mcpSection==='guide'){
-    list.innerHTML='<iframe title="Arena Worker 使用指南" src="guide.html" style="width:100%;height:calc(100vh - 160px);min-height:400px;border:0;border-radius:18px;background:transparent"></iframe>';
+    list.innerHTML='<iframe title="Arena Worker 使用指南" src="guide.html" style="width:100%;height:calc(100vh - 160px);min-height:400px;border:0;border-radius:18px;background:transparent"></iframe>'; list.style.background='var(--page)';
     document.querySelectorAll('#mcpSideNav button').forEach(b=>b.classList.toggle('on',b.dataset.sec==='guide'));
     return;
   }
-  const st=mcpStatus||{},cfg=mcpCfg||st.settings||{},auth=st.auth||{};
+  list.style.background='';const st=mcpStatus||{},cfg=mcpCfg||st.settings||{},auth=st.auth||{};
   const incognitoOpen=!!document.getElementById('mcpIncognitoGuide')?.open;
   const keep=mcpPreserveForm(); const tplEl=document.getElementById('mcpColdstartTemplate'); if(tplEl){if(tplEl.offsetHeight>0)mcpTplHeight=tplEl.offsetHeight; if(tplEl.value&&!tplEl.value.startsWith('加载中'))mcpTemplate=tplEl.value;}
   const gw=st.gateway||{},winM=st.windows||{},br=st.browser||{},tun=st.tunnel||{};
