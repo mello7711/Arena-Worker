@@ -48,12 +48,12 @@ const mcpManager=new McpManager({dataDir:DATA,runtimeDir:path.join(__dirname,'mc
 let capsuleWin=null,capsuleCount=0,capsuleTimer=null,capsuleResolve=null,glowWin=null,glowTimer=null;
 function showCapsule(danger,tool,summary,coord){try{
  const wa=screen.getPrimaryDisplay().workArea;
- const w=Math.min(danger?860:390,Math.max(280,wa.width-16));
- const bounds={width:w,height:72,x:Math.max(wa.x+8,Math.min(wa.x+wa.width-w-8,wa.x+Math.round((wa.width-w)/2))),y:wa.y+8};
+ const w=Math.min(danger?1075:490,Math.max(280,wa.width-16));
+ const bounds={width:w,height:90,x:Math.max(wa.x+8,Math.min(wa.x+wa.width-w-8,wa.x+Math.round((wa.width-w)/2))),y:wa.y+8};
  if(!capsuleWin||capsuleWin.isDestroyed()){
-  capsuleWin=new BrowserWindow({width:w,height:72,minWidth:w,minHeight:72,maxWidth:w,maxHeight:72,resizable:false,movable:false,maximizable:false,minimizable:false,useContentSize:true,x:bounds.x,y:bounds.y,frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,alwaysOnTop:true,skipTaskbar:true,focusable:!!danger,show:false,webPreferences:{nodeIntegration:true,contextIsolation:false,backgroundThrottling:false}});capsuleWin.webContents.setZoomFactor(1);
+  capsuleWin=new BrowserWindow({width:w,height:90,minWidth:w,minHeight:90,maxWidth:w,maxHeight:90,resizable:false,movable:false,maximizable:false,minimizable:false,useContentSize:true,x:bounds.x,y:bounds.y,frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,alwaysOnTop:true,skipTaskbar:true,focusable:!!danger,show:false,webPreferences:{nodeIntegration:true,contextIsolation:false,backgroundThrottling:false}});capsuleWin.webContents.setZoomFactor(1);
   capsuleWin.setAlwaysOnTop(true,'screen-saver');capsuleWin.loadFile(path.join(__dirname,'control-box.html'));}
- else{capsuleWin.setMinimumSize(w,72);capsuleWin.setMaximumSize(w,72);capsuleWin.setBounds(bounds);}
+ else{capsuleWin.setMinimumSize(w,90);capsuleWin.setMaximumSize(w,90);capsuleWin.setBounds(bounds);}
  const send=()=>{try{capsuleWin.setBounds(bounds);capsuleWin.webContents.send('capsule',{danger:!!danger,tool:tool||'',summary:summary||'',coord:coord||''});capsuleWin.show();capsuleWin.moveTop();capsuleWin.setBounds(bounds);trace('capsule bounds '+JSON.stringify(capsuleWin.getBounds())+' workArea '+JSON.stringify(wa));capsuleWin.webContents.invalidate();}catch{}};
  if(capsuleWin.webContents.isLoading())capsuleWin.webContents.once('did-finish-load',send);else send();
  }catch(e){trace('capsule failed '+e.message);}}
