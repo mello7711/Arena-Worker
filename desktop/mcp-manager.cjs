@@ -59,8 +59,14 @@ const BROWSER_TOOLS = [
   { name: 'browser_scroll', description: '滚动页面', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, pixels: { type: 'number' } } } },
   { name: 'browser_read', description: '读取页面正文文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
   { name: 'browser_evaluate', description: '在页面 MAIN 世界执行 JS 并返回结果', inputSchema: { type: 'object', properties: { tabId: { type: 'number' }, expression: { type: 'string' } }, required: ['expression'] } },
-  { name: 'browser_take_screenshot', description: '截取标签页 PNG 截图，返回 base64 文本', inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
+  { name: 'browser_take_screenshot', description: '截取标签页 PNG 截图，返回 base64 文本',
+    inputSchema: { type: 'object', properties: { tabId: { type: 'number' } } } },
+  { name: 'browser_ext_reload', description: '让已安装的浏览器扩展 Service Worker 重新加载（CDP 执行 chrome.runtime.reload），改完扩展文件后不用手动点刷新。需要浏览器以调试端口启动并设置 ARENA_DESKTOP_CDP_URL', inputSchema: { type: 'object', properties: { extensionId: { type: 'string', description: '只重载指定扩展 id（可选）' } } } },
+  { name: 'browser_console_read', description: '经 CDP 读取页面/扩展 Service Worker 的控制台日志与未捕获异常（含 Log 域已缓存的条目 + 短暂等待新条目）。需要浏览器调试端口与 ARENA_DESKTOP_CDP_URL', inputSchema: { type: 'object', properties: { target: { type: 'string', description: '页面 URL/标题子串过滤（可选）' }, targetId: { type: 'string', description: 'CDP target id（可选）' }, waitMs: { type: 'integer', description: '等待新日志的毫秒数，默认 700，最大 3000' }, limit: { type: 'integer', description: '返回条数上限，默认 100' } } } },
+  { name: 'browser_dom_pierce', description: '经 CDP 穿透 open/closed Shadow DOM 查询节点（DOM.getDocument pierce），可读关闭式 Shadow Root 里的元素与文本。selector 支持 标签/#id/.class/[attr=值] 复合写法', inputSchema: { type: 'object', properties: { target: { type: 'string' }, targetId: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, limit: { type: 'integer', description: '返回条数上限，默认 50' } } } },
+  { name: 'browser_real_input', description: '经 CDP 向页面派发真实输入事件（滚轮/点击/移动/按键/输入文本），不依赖扩展。action: wheel | click | move | key | text', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['wheel','click','move','key','text'] }, target: { type: 'string' }, targetId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, deltaX: { type: 'number' }, deltaY: { type: 'number' }, pixels: { type: 'number' }, button: { type: 'string', enum: ['left','right','middle'] }, clickCount: { type: 'integer' }, key: { type: 'string' }, code: { type: 'string' }, text: { type: 'string' } }, required: ['action'] } },
 ];
+const CDP_BROWSER_TOOLS = new Set(['browser_ext_reload', 'browser_console_read', 'browser_dom_pierce', 'browser_real_input']);
 const WINDOWS_TOOLS = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
 function coldstartAuthLine(issued) {
   return '授权有效期：' + DURATION_LABEL[issued.duration]
@@ -134,6 +140,264 @@ function isDeleteCall(name, args) {
   return /"mode"\s*:\s*"(delete|remove|rm|unlink)"|"action"\s*:\s*"(delete|remove|rm|unlink)"/.test(s);
 }
 function tunnelLabel(m) { return m === 'tailscale' ? 'Tailscale' : m === 'server' ? '直达服务器' : 'Cloudflare'; }
+// ---- 浏览器 CDP 直连工具（走 /browser 工具组）----
+// 需要浏览器以 --remote-debugging-port=9222 启动（仅回环）并设置 ARENA_DESKTOP_CDP_URL=http://127.0.0.1:9222。
+// 模块内函数都 this-free，deps.listTargets / deps.connect 可在单测里替换。
+function cdpHttpJson(url, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch (e) { reject(new Error('CDP 返回不是 JSON：' + String((e && e.message) || e))); }
+      });
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('CDP 请求超时：' + url)));
+  });
+}
+async function cdpListTargets(base) {
+  const list = await cdpHttpJson(String(base).replace(/\/+$/, '') + '/json/list');
+  if (!Array.isArray(list)) throw new Error('CDP /json/list 返回格式异常');
+  return list.map(t => ({ id: String((t && t.id) || ''), type: String((t && t.type) || ''), title: String((t && t.title) || ''), url: String((t && t.url) || ''), ws: String((t && t.webSocketDebuggerUrl) || '') }));
+}
+function openCdpSocket(wsUrl, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    if (typeof WebSocket !== 'function') { reject(new Error('当前运行时没有 WebSocket，无法直连 CDP')); return; }
+    let ws;
+    try { ws = new WebSocket(wsUrl); } catch (e) { reject(new Error('CDP WebSocket 创建失败：' + String((e && e.message) || e))); return; }
+    let seq = 0, opened = false, settled = false;
+    const pending = new Map();
+    const listeners = new Map();
+    const fail = (err) => { for (const p of pending.values()) p.reject(err); pending.clear(); };
+    const timer = setTimeout(() => { if (!opened && !settled) { settled = true; try { ws.close(); } catch {} reject(new Error('CDP 连接超时：' + wsUrl)); } }, timeoutMs);
+    const api = {
+      send(method, params = {}, t = timeoutMs) {
+        return new Promise((res, rej) => {
+          seq += 1; const id = seq;
+          const to = setTimeout(() => { if (pending.delete(id)) rej(new Error('CDP 命令超时：' + method)); }, t);
+          pending.set(id, { resolve: (v) => { clearTimeout(to); res(v); }, reject: (e) => { clearTimeout(to); rej(e); } });
+          try { ws.send(JSON.stringify({ id, method, params })); }
+          catch (e) { const p = pending.get(id); if (p) { clearTimeout(to); pending.delete(id); rej(e); } }
+        });
+      },
+      on(event, fn) { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(fn); },
+      close() { try { ws.close(); } catch {} },
+    };
+    ws.addEventListener('open', () => { if (settled) return; settled = true; opened = true; clearTimeout(timer); resolve(api); });
+    ws.addEventListener('error', () => { if (!opened) { if (!settled) { settled = true; clearTimeout(timer); reject(new Error('CDP 连接失败（确认浏览器以 --remote-debugging-port 启动且端口一致）')); } } });
+    ws.addEventListener('close', () => {
+      const err = new Error('CDP 连接已关闭');
+      if (!opened) { if (!settled) { settled = true; clearTimeout(timer); reject(err); } } else fail(err);
+    });
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data)); } catch { return; }
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id); pending.delete(msg.id);
+        if (msg.error) p.reject(new Error('CDP ' + (msg.error.message || JSON.stringify(msg.error)))); else p.resolve(msg.result || {});
+      } else if (msg.method) {
+        for (const fn of (listeners.get(msg.method) || [])) { try { fn(msg.params || {}); } catch {} }
+      }
+    });
+  });
+}
+function cdpPickTargets(all, args = {}) {
+  let ts = all.filter(t => t.ws);
+  if (args.targetId) ts = ts.filter(t => t.id === String(args.targetId));
+  if (args.target) { const q = String(args.target).toLowerCase(); ts = ts.filter(t => (t.url + ' ' + t.title).toLowerCase().includes(q)); }
+  return ts;
+}
+function cdpPickPage(all, args = {}) {
+  const ts = cdpPickTargets(all, args);
+  const explicit = args.target || args.targetId;
+  if (explicit) return ts.find(t => t.type === 'page') || ts[0] || null;
+  return ts.find(t => t.type === 'page') || null;
+}
+function cdpSelectorMatch(node, sel) {
+  let rest = String(sel || '').trim();
+  if (!rest) return true;
+  const attrs = {};
+  for (let i = 0; node.attributes && i < node.attributes.length; i += 2) attrs[String(node.attributes[i]).toLowerCase()] = String(node.attributes[i + 1]);
+  const tag = String(node.nodeName || '').toLowerCase();
+  const tm = rest.match(/^([a-zA-Z][\w-]*)/);
+  if (tm) { if (tag !== tm[1].toLowerCase()) return false; rest = rest.slice(tm[0].length); }
+  while (rest.length) {
+    if (rest[0] === '#') {
+      const m = rest.match(/^#([\w-]+)/); if (!m || attrs.id !== m[1]) return false; rest = rest.slice(m[0].length);
+    } else if (rest[0] === '.') {
+      const m = rest.match(/^\.([\w-]+)/); if (!m) return false;
+      if (!(' ' + String(attrs.class || '') + ' ').includes(' ' + m[1] + ' ')) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest[0] === '[') {
+      const m = rest.match(/^\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/); if (!m) return false;
+      const key = m[1].toLowerCase(); if (!(key in attrs)) return false;
+      const val = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+      if (val !== undefined && attrs[key] !== val) return false;
+      rest = rest.slice(m[0].length);
+    } else return false;
+  }
+  return true;
+}
+function cdpNodeText(node, cap = 400) {
+  let out = '';
+  const walk = (n) => {
+    if (!n || out.length > cap) return;
+    if (n.nodeType === 3) { out += String(n.nodeValue || ''); return; }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(node);
+  return out.replace(/\s+/g, ' ').trim();
+}
+function cdpConsoleArgText(a) {
+  if (!a) return '';
+  if (Object.prototype.hasOwnProperty.call(a, 'value')) {
+    try { return typeof a.value === 'string' ? a.value : JSON.stringify(a.value); } catch { return String(a.value); }
+  }
+  return String(a.description != null ? a.description : a.unserializableValue != null ? a.unserializableValue : a.type || '');
+}
+async function cdpExtReload(targets, args, connect) {
+  const want = String(args.extensionId || '').trim();
+  const workers = targets.filter(t => t.ws && t.type === 'service_worker' && /^chrome-extension:\/\//i.test(t.url) && (!want || t.url.includes(want)));
+  if (!workers.length) {
+    return JSON.stringify({ ok: false, error: '没找到扩展 Service Worker（确认扩展已启用并在浏览器里打开过；建议先用 browser_status 确认扩展已连接）',
+      workers: targets.filter(t => t.type === 'service_worker').map(t => ({ id: t.id, url: t.url.slice(0, 160) })) });
+  }
+  const reloaded = [], errors = [];
+  for (const w of workers) {
+    let s = null;
+    try {
+      s = await connect(w.ws);
+      await s.send('Runtime.evaluate', { expression: "setTimeout(function(){chrome.runtime.reload();},80); 'scheduled'", returnByValue: true });
+      reloaded.push({ id: w.id, url: w.url.slice(0, 160) });
+    } catch (e) { errors.push({ url: w.url.slice(0, 160), error: String((e && e.message) || e) }); }
+    finally { try { if (s) s.close(); } catch {} }
+  }
+  if (!reloaded.length) return JSON.stringify({ ok: false, error: '调用 chrome.runtime.reload 失败', errors });
+  return JSON.stringify({ ok: true, reloaded, errors, hint: '已请求扩展重载；Service Worker 1~2 秒后重启，稍后用 browser_status 看 extReady' });
+}
+async function cdpConsoleRead(targets, args, connect) {
+  let pool = targets.filter(t => t.ws && (t.type === 'page' || t.type === 'service_worker' || t.type === 'iframe'));
+  if (args.targetId) pool = pool.filter(t => t.id === String(args.targetId));
+  if (args.target) { const q = String(args.target).toLowerCase(); pool = pool.filter(t => (t.url + ' ' + t.title).toLowerCase().includes(q)); }
+  if (!pool.length) return JSON.stringify({ ok: false, error: '没有匹配的页面/Service Worker target' });
+  const limit = Math.max(1, Math.min(500, Number(args.limit) || 100));
+  const waitRaw = args.waitMs === undefined ? 700 : Number(args.waitMs);
+  const waitMs = Math.max(0, Math.min(3000, Number.isFinite(waitRaw) ? waitRaw : 700));
+  const entries = [], sessions = [];
+  const push = (t, kind, level, text, ts) => {
+    if (entries.length >= limit * 4) return;
+    entries.push({ target: String(t.title || t.url || '').slice(0, 80), kind, level, text: String(text || '').slice(0, 600), ts: Number(ts) || 0 });
+  };
+  for (const t of pool.slice(0, 8)) {
+    let s = null;
+    try {
+      s = await connect(t.ws);
+      s.on('Runtime.consoleAPICalled', p => push(t, 'console', String((p && p.type) || 'log'), ((p && p.args) || []).map(cdpConsoleArgText).join(' '), p && p.timestamp));
+      s.on('Runtime.exceptionThrown', p => { const d = (p && p.exceptionDetails) || {}; push(t, 'exception', 'error', (d.exception && (d.exception.description || d.exception.value)) || d.text || 'exception', d.timestamp); });
+      s.on('Log.entryAdded', p => { const e = (p && p.entry) || {}; push(t, 'log', String(e.level || 'info'), [e.text, e.url].filter(Boolean).join(' · '), e.timestamp); });
+      await s.send('Runtime.enable');
+      await s.send('Log.enable');
+      sessions.push(s);
+    } catch (e) { try { if (s) s.close(); } catch {} }
+  }
+  if (!sessions.length) return JSON.stringify({ ok: false, error: '连不上任何 CDP target', targets: pool.map(t => ({ id: t.id, type: t.type, url: t.url.slice(0, 120) })) });
+  if (waitMs) await new Promise(r => setTimeout(r, waitMs));
+  for (const s of sessions) { try { s.close(); } catch {} }
+  entries.sort((a, b) => a.ts - b.ts);
+  return JSON.stringify({ ok: true, waitedMs: waitMs, total: entries.length, entries: entries.slice(-limit), targets: pool.map(t => ({ id: t.id, type: t.type, url: t.url.slice(0, 120) })) });
+}
+async function cdpDomPierce(targets, args, connect) {
+  const t = cdpPickPage(targets, args);
+  if (!t) return JSON.stringify({ ok: false, error: '没有匹配的页面 target' });
+  const selector = String(args.selector || '').trim();
+  const textQ = String(args.text || '').trim();
+  if (!selector && !textQ) return JSON.stringify({ ok: false, error: '需要 selector 或 text 参数' });
+  const limit = Math.max(1, Math.min(200, Number(args.limit) || 50));
+  const s = await connect(t.ws);
+  try {
+    const doc = await s.send('DOM.getDocument', { depth: -1, pierce: true }, 20000);
+    const root = doc && doc.root;
+    if (!root) return JSON.stringify({ ok: false, error: 'DOM.getDocument 没有返回 root' });
+    const matches = [];
+    let scanned = 0, shadows = 0;
+    const attrsOf = (n) => { const o = {}; for (let i = 0; n.attributes && i < n.attributes.length; i += 2) o[String(n.attributes[i])] = String(n.attributes[i + 1]); return o; };
+    const visit = (n, shadow) => {
+      if (!n || matches.length >= limit * 2) return;
+      if (n.nodeType === 1) {
+        scanned += 1;
+        const okSel = !selector || cdpSelectorMatch(n, selector);
+        const okText = !textQ || cdpNodeText(n).toLowerCase().includes(textQ.toLowerCase());
+        if (okSel && okText) {
+          const a = attrsOf(n), keep = {};
+          for (const k of ['id', 'class', 'href', 'src', 'role', 'aria-label', 'placeholder', 'name', 'type', 'data-testid']) if (a[k] !== undefined) keep[k] = String(a[k]).slice(0, 120);
+          matches.push({ tag: String(n.nodeName || '').toLowerCase(), attrs: keep, text: cdpNodeText(n, 160).slice(0, 160), shadow: shadow || null, backendNodeId: n.backendNodeId });
+        }
+      }
+      for (const c of n.children || []) visit(c, shadow);
+      for (const sr of n.shadowRoots || []) { shadows += 1; visit(sr, sr.shadowRootType || 'open'); }
+    };
+    visit(root, null);
+    return JSON.stringify({ ok: true, target: { id: t.id, url: t.url.slice(0, 160), title: t.title.slice(0, 80) },
+      scanned: { elements: scanned, shadowRoots: shadows }, total: matches.length, matches: matches.slice(0, limit),
+      hint: '穿透 open/closed Shadow DOM（CDP DOM.getDocument pierce）；selector 支持 标签/#id/.class/[attr=值] 复合写法' });
+  } finally { try { s.close(); } catch {} }
+}
+async function cdpRealInput(targets, args, connect) {
+  const t = cdpPickPage(targets, args);
+  if (!t) return JSON.stringify({ ok: false, error: '没有匹配的页面 target' });
+  const action = String(args.action || '').trim();
+  const mods = Number(args.modifiers) || 0;
+  const s = await connect(t.ws);
+  try {
+    const targetInfo = { id: t.id, url: t.url.slice(0, 160), title: t.title.slice(0, 80) };
+    if (action === 'wheel' || action === 'click' || action === 'move') {
+      let x = Number(args.x), y = Number(args.y);
+      if (action === 'wheel' && (!Number.isFinite(x) || !Number.isFinite(y))) {
+        const vp = await s.send('Runtime.evaluate', { expression: 'JSON.stringify({w:innerWidth,h:innerHeight})', returnByValue: true });
+        let w = 1280, h = 800;
+        try { const j = JSON.parse((vp && vp.result && vp.result.value) || '{}'); w = Number(j.w) || w; h = Number(j.h) || h; } catch {}
+        x = Math.round(w / 2); y = Math.round(h / 2);
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return JSON.stringify({ ok: false, error: action + ' 需要数字 x/y' });
+      if (action === 'wheel') {
+        const dx = Number(args.deltaX) || 0;
+        const dyRaw = args.deltaY !== undefined ? Number(args.deltaY) : (args.pixels !== undefined ? Number(args.pixels) : 600);
+        const dy = Number.isFinite(dyRaw) ? dyRaw : 600;
+        await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers: mods, pointerType: 'mouse' });
+        return JSON.stringify({ ok: true, action: 'wheel', target: targetInfo, dispatched: { x, y, deltaX: dx, deltaY: dy } });
+      }
+      if (action === 'move') {
+        await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: mods, pointerType: 'mouse' });
+        return JSON.stringify({ ok: true, action: 'move', target: targetInfo, dispatched: { x, y } });
+      }
+      const button = ['left', 'right', 'middle'].includes(args.button) ? args.button : 'left';
+      const clickCount = Math.max(1, Math.min(3, Number(args.clickCount) || 1));
+      await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: mods, pointerType: 'mouse' });
+      await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount, modifiers: mods, pointerType: 'mouse' });
+      await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount, modifiers: mods, pointerType: 'mouse' });
+      return JSON.stringify({ ok: true, action: 'click', target: targetInfo, dispatched: { x, y, button, clickCount } });
+    }
+    if (action === 'key') {
+      const key = String(args.key || '');
+      if (!key) return JSON.stringify({ ok: false, error: 'key 需要 key 参数（如 Enter / Tab / a）' });
+      const code = String(args.code || '');
+      const text = key.length === 1 ? key : undefined;
+      await s.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, text, modifiers: mods });
+      await s.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers: mods });
+      return JSON.stringify({ ok: true, action: 'key', target: targetInfo, dispatched: { key, code } });
+    }
+    if (action === 'text') {
+      const text = String(args.text || '');
+      if (!text) return JSON.stringify({ ok: false, error: 'text 需要 text 参数' });
+      await s.send('Input.insertText', { text });
+      return JSON.stringify({ ok: true, action: 'text', target: targetInfo, dispatched: { length: text.length } });
+    }
+    return JSON.stringify({ ok: false, error: '未知 action：' + action + '（支持 wheel/click/move/key/text）' });
+  } finally { try { s.close(); } catch {} }
+}
 class McpManager {
   constructor({ dataDir, runtimeDir, log }) {
     this.runtimeDir = runtimeDir;
@@ -388,6 +652,30 @@ class McpManager {
     }
     return { ok: true };
   }
+  // ---- CDP 直连浏览器工具（this-free，deps 可注入；无 CDP 环境返回 JSON 错误而不是抛异常）----
+  async _cdpBrowserTool(name, args = {}, deps = {}) {
+    const listTargets = deps.listTargets || cdpListTargets;
+    const connect = deps.connect || openCdpSocket;
+    const base = String(args.cdpUrl || process.env.ARENA_DESKTOP_CDP_URL || '').trim();
+    if (!base) {
+      return JSON.stringify({ ok: false, error: '未配置浏览器 CDP：给 Chrome/Edge 启动参数加 --remote-debugging-port=9222（仅回环），并设置环境变量 ARENA_DESKTOP_CDP_URL=http://127.0.0.1:9222 后重启工作台' });
+    }
+    let targets;
+    try { targets = await listTargets(base); }
+    catch (e) {
+      return JSON.stringify({ ok: false, error: '连不上浏览器 CDP（' + base + '）：' + String((e && e.message) || e), hint: '确认 Chrome/Edge 是以 --remote-debugging-port=9222 启动，且端口与 ARENA_DESKTOP_CDP_URL 一致' });
+    }
+    if (!Array.isArray(targets) || !targets.length) return JSON.stringify({ ok: false, error: '浏览器 CDP 没有可用的 target' });
+    try {
+      if (name === 'browser_ext_reload') return await cdpExtReload(targets, args, connect);
+      if (name === 'browser_console_read') return await cdpConsoleRead(targets, args, connect);
+      if (name === 'browser_dom_pierce') return await cdpDomPierce(targets, args, connect);
+      if (name === 'browser_real_input') return await cdpRealInput(targets, args, connect);
+      return JSON.stringify({ ok: false, error: 'unknown CDP browser tool: ' + name });
+    } catch (e) {
+      return JSON.stringify({ ok: false, error: String((e && e.message) || e) });
+    }
+  }
   // ---- Arena 网关自有工具实现（this-free，便于单测）----
   async _callGatewayTool(name, args) {
     const m = { file_replace: '_gwFileReplace', process_list: '_gwProcessList', log_tail: '_gwLogTail' }[name];
@@ -637,6 +925,7 @@ class McpManager {
   }
   _fmtOut(v) { if (v == null) return ''; if (typeof v === 'string') return v; if (typeof v.text === 'string') return v.text; try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); } }
   async _callBrowserTool(name, a = {}) {
+    if (CDP_BROWSER_TOOLS.has(name)) return this._cdpBrowserTool(name, a);
     if (name === 'browser_status') {
       return 'extReady=' + this.extReady + ' agent=' + (this.extInfo || 'none')
         + ' ws=ws://127.0.0.1:' + this.settings.gatewayPort + '/ext';
@@ -1723,4 +2012,4 @@ class McpManager {
   }
 
 }
-module.exports = { McpManager };
+module.exports = { McpManager, BROWSER_TOOLS };
