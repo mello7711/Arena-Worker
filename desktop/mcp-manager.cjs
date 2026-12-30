@@ -791,16 +791,16 @@ class McpManager {
           const di=t.indexOf('def drag'); if(di>=0){ const si=t.indexOf('sleep(0.5)',di); if(si>=0) t=t.slice(0,si)+'sleep(0)'+t.slice(si+10); }
           t=t.split('interval = 0.01 if effective_duration is None').join('interval = 0.002 if effective_duration is None');
           t=t.split('interval = 0.005 if effective_duration is None').join('interval = 0.002 if effective_duration is None');
-          t=t.split('max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))').join('max(1, min(32, max(abs(x - cx), abs(y - cy)) // 30))');
+          t=t.split('max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))').join('max(2, min(90, max(abs(x - cx), abs(y - cy)) // 12))');
           t=t.split('sleep(0.003)').join('sleep(0)');
           t=t.split('sleep(0.001)').join('sleep(0)');
           // Keep the real input cursor and its visual overlay together. A short
           // eased move is visible; sleep(0) made all intermediate points vanish.
-          t=t.replace(/(    def move\(self, loc:[\s\S]*?)(?=\n    def )/, block=>block.replace(/sleep\(0\)/g,'sleep(0.004)'));
+          t=t.replace(/(    def move\(self, loc:[\s\S]*?)(?=\n    def )/, block=>block.replace(/sleep\(0\)/g,'sleep(0.007)'));
           t=t.split('uia.PressMouse(cx, cy, waitTime=0.05)').join('uia.PressMouse(cx, cy, waitTime=0.01)');
           t=t.split('uia.ReleaseMouse(waitTime=0.05)').join('uia.ReleaseMouse(waitTime=0.01)');
-          t=t.split('cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)').join('cx + round((x - cx) * (1 - (1 - step / steps) ** 2)), cy + round((y - cy) * (1 - (1 - step / steps) ** 2))');
-          t=t.split('uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)').join('uia.SetCursorPos(cx + round((x - cx) * (1 - (1 - step / steps) ** 2)), cy + round((y - cy) * (1 - (1 - step / steps) ** 2)))');
+          t=t.split('cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)').join('cx + round((x - cx) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2)), cy + round((y - cy) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2))');
+          t=t.split('uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)').join('uia.SetCursorPos(cx + round((x - cx) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2)), cy + round((y - cy) * (4 * (step / steps) ** 3 if step / steps < 0.5 else 1 - ((-2 * step / steps + 2) ** 3) / 2)))');
           if(t!==o){fs.writeFileSync(p,t);patched++;} } }
         // 已彻底删除 Windows-MCP 的 control_overlay / control_consent / flash_overlay 模块（见包内 __main__.py、service.py），
         // 不再运行时打补丁；顶部胶囊和高危红胶囊由桌面壳负责。
