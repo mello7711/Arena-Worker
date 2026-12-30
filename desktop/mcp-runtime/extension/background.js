@@ -464,7 +464,7 @@ async function cursorCall(tabId, method, selector, label) {
 }
 
 function _arenaBgRevCheck(rev) { try { const req = indexedDB.open("arenaBridgeKv", 1); req.onupgradeneeded = () => { try { req.result.createObjectStore("kv"); } catch (e) {} }; req.onsuccess = () => { try { const db = req.result; const st = db.transaction("kv").objectStore("kv").get("bgRev"); st.onsuccess = () => { if (st.result !== rev) { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(rev, "bgRev"); tx.oncomplete = () => chrome.runtime.reload(); } }; } catch (e) {} }; req.onerror = () => {}; } catch (e) {} }
-_arenaBgRevCheck(5);
+_arenaBgRevCheck(6);
 const ARENA_HIDE_POINTER_CSS = "html, html * { cursor: none !important; }";
 const arenaPointerTimers = new Map();
 const arenaPointerActivities = new Map();
@@ -538,9 +538,66 @@ async function arenaWaitScrollGesture(tabId, timeoutMs) {
     await new Promise((r2) => setTimeout(r2, 120));
   }
 }
+async function pageScrollY(tabId) {
+  try { const r = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => Math.round(window.scrollY || 0) }); return (r && r[0] && r[0].result) || 0; } catch (e) { return 0; }
+}
+// 不透明页：文档不可滚 + 穿透 shadow 后也找不到可滚容器（内容藏在关闭式 shadow 里，JS 摸不到）
+async function isOpaquePage(tabId) {
+  try {
+    const r = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => {
+      try {
+        if (document.documentElement.scrollHeight > innerHeight + 2 || (window.scrollY || 0) > 0) return false;
+        let found = false;
+        (function walk(n, d) {
+          if (found || !n || d > 12) return;
+          let els = []; try { els = n.querySelectorAll("*"); } catch (e) { return; }
+          els.forEach(function (e) {
+            if (found) return;
+            try { if (e.scrollHeight > e.clientHeight + 2 && /(auto|scroll|overlay)/.test(getComputedStyle(e).overflowY)) found = true; } catch (x) {}
+            if (e.shadowRoot) walk(e.shadowRoot, d + 1);
+          });
+        })(document, 0);
+        return !found;
+      } catch (e) { return true; }
+    } });
+    return !!((r && r[0] && r[0].result));
+  } catch (e) { return false; }
+}
+// CDP 真实滚轮：唯一能驱动关闭式 shadow 内容的合法输入通道（分步发,近似丝滑）
+async function cdpWheelScroll(tabId, px) {
+  const target = { tabId: Number(tabId) };
+  let attached = false;
+  try { await chrome.debugger.attach(target, "1.3"); attached = true; } catch (e) { return { ok: false, error: "attach失败:" + String((e && e.message) || e) }; }
+  try {
+    const vp = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => ({ w: innerWidth, h: innerHeight }) });
+    const v = (vp && vp[0] && vp[0].result) || { w: 1280, h: 800 };
+    const steps = 28;
+    const per = px / steps;
+    for (let i = 0; i < steps; i++) {
+      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseWheel", x: Math.round(v.w * 0.5), y: Math.round(v.h * 0.55), deltaX: 0, deltaY: per });
+      await new Promise((r2) => setTimeout(r2, 16));
+    }
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  finally { if (attached) { try { await chrome.debugger.detach(target); } catch (e) {} } }
+}
 async function act(d) {
   const a = String(d.action || "").toLowerCase();
-  if (a !== "eval" && a !== "upload" && a !== "batch") { if (a === "scroll" && !d.selector) { await arenaTouchCursor(d.tabId, "swipe", "", String(d.text || 600)); await arenaWaitScrollGesture(d.tabId); } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); } }
+  if (a !== "eval" && a !== "upload" && a !== "batch") {
+    if (a === "scroll" && !d.selector) {
+      const px0 = Number(d.text) || 600;
+      // 不透明页（Bewly 等改造页：无可滚容器、内容在关闭式 shadow）→ CDP 真实滚轮驱动页面，光标手势并发做视觉
+      if (await isOpaquePage(d.tabId)) {
+        const touchP = arenaTouchCursor(d.tabId, "swipe", "", String(px0)).catch(() => {});
+        const rr = await cdpWheelScroll(d.tabId, px0);
+        try { await touchP; } catch (e) {}
+        if (!rr.ok) throw new Error("滚动失败（CDP）: " + rr.error);
+        return { scrollY: await pageScrollY(d.tabId), note: "cdp-wheel-scroll" };
+      }
+      await arenaTouchCursor(d.tabId, "swipe", "", String(px0));
+      await arenaWaitScrollGesture(d.tabId);
+    } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); }
+  }
   if (a === "batch") {
     await cursorInject(d.tabId);
     await cursorCall(d.tabId, "status", "", "批量执行中");
