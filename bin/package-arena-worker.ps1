@@ -14,6 +14,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+function Get-ArenaFileSha256([string]$File) {
+  $stream=[IO.File]::OpenRead([IO.Path]::GetFullPath($File))
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose(); $stream.Dispose() }
+}
 $Root = if ($SourceRoot) { [IO.Path]::GetFullPath($SourceRoot) } else { Split-Path $PSScriptRoot -Parent }
 if (-not $CodeRoot) { $CodeRoot = $Root }
 $CodeRoot = [IO.Path]::GetFullPath($CodeRoot)
@@ -37,6 +43,7 @@ $DesktopFiles = @(
   'divider-preload.cjs','divider.html',
   'mail.mjs','main.cjs','mcp-manager.cjs','rotating-log.cjs','windows-control-visual.py','windows-mcp-service.cjs','package.json',
   'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs','powershell-jobs.cjs',
+  'agent-workspace.cjs','agent-workspace-preload.cjs','agent-workspace.css','app-updater.cjs','apply-update.ps1',
   'relay-agents.cjs','renderer.js','shell.css','shell.html','sidebar-preload.cjs',
   'sidebar.html','mcp-experience.js','toast-preload.cjs','toast.html','windowdots-preload.cjs',
   'windowdots.html','workspace-preload.cjs','workspace.html','workspace.js'
@@ -314,7 +321,7 @@ $all = Get-ChildItem $Stage -Recurse -File | Sort-Object FullName
 $man = New-Object System.Collections.Generic.List[string]
 $total = 0
 foreach ($f in $all) {
-  $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+  $h = Get-ArenaFileSha256 $f.FullName
   $rel = $f.FullName.Substring($Stage.Length).TrimStart('\') -replace '\\','/'
   $man.Add("$h  $($f.Length)  $rel"); $total += $f.Length
 }
@@ -329,9 +336,10 @@ if (-not $SkipZip) {
     & $sevenZip a -tzip -mx=5 $ZipPath (Join-Path $StageParent 'ArenaWorker') | Select-Object -Last 5 | ForEach-Object { Log "7z: $_" }
     if ($LASTEXITCODE -ne 0) { throw "7z failed exit=$LASTEXITCODE" }
   } else {
-    Compress-Archive -Path (Join-Path $StageParent 'ArenaWorker') -DestinationPath $ZipPath -CompressionLevel Optimal
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($Stage,$ZipPath,[IO.Compression.CompressionLevel]::Optimal,$true)
   }
-  $zipHash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLower()
+  $zipHash = Get-ArenaFileSha256 $ZipPath
   [IO.File]::WriteAllText("$ZipPath.sha256", "$zipHash  $(Split-Path $ZipPath -Leaf)`r`n", $utf8)
   Log "zip $ZipPath bytes=$((Get-Item $ZipPath).Length) sha256=$zipHash"
 }

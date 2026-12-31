@@ -715,6 +715,7 @@ class McpManager {
   }
   // 返回 {ok} 或 {ok:false, reason}；需要审批时走 approveHandler
   async _authorizeTool(rec, name, args) {
+    if(this.workspaceGate?.()&&!['ControlStatus','PowerShellJob','gateway_status'].includes(name))return {ok:false,reason:this.workspaceGate()};
     if (!name) return { ok: true };
     if (rec.dirMode === 'folder' && (name === 'FileSystem' || name === 'file_replace')) {
       const paths = extractPaths(args);
@@ -1255,7 +1256,7 @@ class McpManager {
           return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: verdict.reason } });
         }
         var approvedFlag = verdict.approved;
-        if(res.destroyed || JSON.stringify(this._authRecord(req))!==JSON.stringify(rec)) {
+        if(res.destroyed || (this.workspaceGate?.()&&!['ControlStatus','PowerShellJob','gateway_status'].includes(toolName)) || JSON.stringify(this._authRecord(req))!==JSON.stringify(rec)) {
           return this._sendSse(res,{jsonrpc:'2.0',id:body.id,error:{code:-32001,message:'Authorization changed or client disconnected while awaiting approval'}});
         }
         if (toolName === 'ControlStatus' && toolArgs?.release) await this.controlSession.release('explicit-release', true);

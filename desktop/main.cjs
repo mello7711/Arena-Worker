@@ -4,7 +4,12 @@ const httpmod=require('node:http');
 const net=require('node:net');const {execFile}=require('node:child_process');const {parseNodes,chooseNode,isInfoNode}=require('./proxy-pool.cjs');const {ProxyRuntime}=require('./proxy-runtime.cjs');const {McpManager}=require('./mcp-manager.cjs');
 const {listRelayAgents,buildRelayPack}=require('./relay-agents.cjs');
 const {createRotatingLog}=require('./rotating-log.cjs');
+const {AgentWorkspace}=require('./agent-workspace.cjs');
+const {AppUpdater}=require('./app-updater.cjs');
 const ROOT=path.resolve(__dirname,'..'),DATA=path.join(ROOT,'.arena-gui');
+let agentWorkspace,appUpdater;
+let agentWin=null;
+const BOOT_ID=crypto.randomUUID();
 const HOME=path.dirname(ROOT),TUNNEL_DIR=path.join(HOME,'隧道与MCP'),EXAM_DIR=path.join(ROOT,'鹈鹕测试');
 // 2026-11-04 修正：上一版曾指向 HOME（工作台根目录），但 txt 一直在 隧道与MCP 里，导致按钮报「未找到打通教程」
 const COLDSTART_DIR=TUNNEL_DIR;  // 主版/备用版 txt 就在 隧道与MCP 下
@@ -31,6 +36,7 @@ function startWorkspaceServer(){
     '/workspace':['workspace.html','text/html; charset=utf-8'],
     '/workspace.html':['workspace.html','text/html; charset=utf-8'],
     '/workspace.js':['workspace.js','application/javascript; charset=utf-8'],
+    '/agent-workspace.css':['agent-workspace.css','text/css; charset=utf-8'],
     '/shell.css':['shell.css','text/css; charset=utf-8']
   };
   workspaceServer=httpmod.createServer((req,res)=>{
@@ -84,6 +90,7 @@ function showGlow(){try{
  clearTimeout(glowTimer);
  glowTimer=setTimeout(()=>{if(glowWin&&!glowWin.isDestroyed())glowWin.hide();},4200);
 }catch(e){trace('glow failed '+e.message);}}
+mcpManager.workspaceGate=()=>agentWorkspace.gate();
 mcpManager.activityHandler=({phase,tool,args})=>{
  if(phase==='release'){
   clearTimeout(glowTimer);
@@ -110,6 +117,8 @@ app.commandLine.appendSwitch('remote-debugging-port',CDP_PORT);
 app.commandLine.appendSwitch('lang','zh-CN');
 app.commandLine.appendSwitch('enable-logging');
 if(!app.requestSingleInstanceLock()){app.quit();return;}
+agentWorkspace=new AgentWorkspace(DATA);
+appUpdater=new AppUpdater({root:ROOT,dataDir:DATA,version:require('./package.json').version});
 // 右键菜单：复制/粘贴（内嵌网页、侧栏、输入框通用，2026-12-28 用户要求）
 try{
  const {Menu:CtxMenu}=require('electron');
@@ -320,7 +329,7 @@ async function main(){
  win=new BrowserWindow({show:false,frame:false,width:_w,height:_h,x:_wa.x+Math.max(0,Math.min(_wa.width-_w,Number(_sb.x)-_wa.x||0)),y:_wa.y+Math.max(0,Math.min(_wa.height-_h,Number(_sb.y)-_wa.y||0)),minWidth:1100,minHeight:720,title:'Arena Worker',icon:path.join(__dirname,'app-mark.png'),backgroundColor:'#252523',autoHideMenuBar:true,
   webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
  let _boundsTimer=null;const _saveBounds=()=>{clearTimeout(_boundsTimer);_boundsTimer=setTimeout(()=>{try{if(win&&!win.isDestroyed()&&!win.isMinimized()){settings.winMaximized=win.isMaximized();if(!win.isMaximized())settings.winBounds=win.getBounds();saveSettings();}}catch{}},400);};win.on('resize',_saveBounds);win.on('move',_saveBounds);
- win.once('ready-to-show',()=>{if(settings.winMaximized)win?.maximize();if(!process.argv.includes('--hidden')){win?.show();win?.focus();}layout();if(process.argv.includes('--open-mcp'))openMcpWindow();});
+ win.once('ready-to-show',()=>{if(settings.winMaximized)win?.maximize();if(!process.argv.includes('--hidden')){win?.show();win?.focus();}layout();if(process.argv.includes('--open-mcp'))openMcpWindow();if(process.argv.includes('--open-workspace'))openAgentWorkspace();});
  createTray();
  win.on('unresponsive',()=>trace('native window unresponsive'));win.on('responsive',()=>trace('native window responsive'));
  win.webContents.on('render-process-gone',(_,details)=>trace('shell renderer gone: '+details.reason));
@@ -372,7 +381,7 @@ async function main(){
  resolveCdpPort();
  await new Promise(r=>setTimeout(r,400)); // 等 CDP 端口探测出结果再传给 backend
  backend=spawn(process.env.ARENA_NODE_PATH||(fs.existsSync(path.join(ROOT,'runtime','node.exe'))?path.join(ROOT,'runtime','node.exe'):'C:\\Program Files\\nodejs\\node.exe'),['src/index.mjs'],{cwd:ROOT,windowsHide:true,
-   env:{...process.env,...apiEnv,DATA_DIR:DATA,ARENA_DESKTOP_CDP_URL:`http://127.0.0.1:${CDP_ACTUAL_PORT}`,ARENA_DESKTOP_ACTIVE_EMAIL:settings.arenaEmail||'',ARENA_DESKTOP_SWITCH_PENDING:settings.needsSync?'1':'0'},stdio:['ignore',output,output]});fs.closeSync(output);
+   env:{...process.env,...apiEnv,ARENA_LAUNCHER_INSTANCE:BOOT_ID,DATA_DIR:DATA,ARENA_DESKTOP_CDP_URL:`http://127.0.0.1:${CDP_ACTUAL_PORT}`,ARENA_DESKTOP_ACTIVE_EMAIL:settings.arenaEmail||'',ARENA_DESKTOP_SWITCH_PENDING:settings.needsSync?'1':'0'},stdio:['ignore',output,output]});fs.closeSync(output);
  backend.on('error',error=>trace('backend spawn error: '+error.message));
  backend.on('exit',(code,signal)=>{trace(`backend exit code=${code} signal=${signal}`);if(!quitting&&win)win.webContents.send('workbench-error','API 服务退出：'+code+'。请查看桌面日志。');});
  for(let i=0;i<100;i++){try{const r=await fetch('http://127.0.0.1:20140/health');if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,200));}
@@ -640,12 +649,63 @@ function openMcpWindow(){
   mcpWin.loadFile(path.join(__dirname,'sidebar.html'),{query:{mcp:'1',theme:currentPalette().mode}});
   return {ok:true};
 }
+function openAgentWorkspace(){
+ if(agentWin&&!agentWin.isDestroyed()){if(agentWin.isMinimized())agentWin.restore();agentWin.show();agentWin.focus();return {ok:true};}
+ const wa=screen.getPrimaryDisplay().workArea;
+ agentWin=new BrowserWindow({width:Math.min(1260,wa.width-40),height:Math.min(850,wa.height-40),minWidth:760,minHeight:520,frame:false,autoHideMenuBar:true,title:'Agent 工作区 · Arena Worker',icon:path.join(__dirname,'arena-icon.ico'),backgroundColor:currentPalette().page,webPreferences:{preload:path.join(__dirname,'agent-workspace-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ agentWin.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ agentWin.webContents.on('will-navigate',event=>event.preventDefault());
+ agentWin.on('closed',()=>{agentWin=null;});
+ agentWin.loadFile(path.join(__dirname,'workspace.html'),{query:{theme:currentPalette().mode}});return {ok:true};
+}
+ipcMain.handle('agent-workspace',async(event,action,data={})=>{
+ const frame=event.senderFrame;if(!frame||frame!==event.sender.mainFrame)throw Error('仅允许工作区主窗口调用');
+ const localFile=event.sender===agentWin?.webContents&&frame.url.split(/[?#]/)[0]===require('node:url').pathToFileURL(path.join(__dirname,'workspace.html')).href;
+ const localPanel=event.sender===panel?.webContents&&/^http:\/\/127\.0\.0\.1:20147\/(?:workspace(?:\.html)?)?(?:[?#].*)?$/.test(event.sender.getURL());
+ if(!localFile&&!localPanel)throw Error('无效的工作区来源');
+ switch(action){
+  case 'state':return {...agentWorkspace.state(),audit:mcpManager.audit.slice(-50).reverse(),connection:{ready:mcpManager.status().ready},updates:appUpdater.state()};
+  case 'project-pick':{const r=await dialog.showOpenDialog(agentWin||win,{properties:['openDirectory'],title:'选择 Agent 项目文件夹'});return r.canceled?{cancelled:true}:agentWorkspace.add(r.filePaths[0]);}
+  case 'project-select':{if(agentWorkspace.projects.some(p=>p.tasks.some(t=>['running','paused','sending'].includes(t.state))))throw Error('请先完成或停止当前任务，再切换项目');agentWorkspace.project(data.id);agentWorkspace.selected=data.id;return agentWorkspace.state();}
+  case 'resume-mcp':agentWorkspace.suspend('');return {ok:true};
+  case 'files':return agentWorkspace.list(data.path||'');
+  case 'file-read':return agentWorkspace.read(data.path);
+  case 'file-save':return agentWorkspace.save(data.path,data.text,data.hash);
+  case 'task-create':return agentWorkspace.createTask(data.prompt);
+  case 'task-send':{
+   const task=agentWorkspace.task(data.id),project=agentWorkspace.project();
+   if(task.state!=='draft')throw Error('任务已经发送过，请新建任务以免重复执行');
+   const consent=await dialog.showMessageBox(agentWin||win,{type:'question',buttons:['发送任务','取消'],defaultId:1,cancelId:1,message:'将任务与项目路径发送到当前 Arena 会话？',detail:'仅发送任务描述和项目路径，不附加令牌，也不会新开电脑权限。如需工具，请单独审核当前会话的 MCP 授权。'});if(consent.response!==0)return {cancelled:true};
+   agentWorkspace.transition(task.id,'sending');
+   try{await arenaSend('【当前项目】'+project.root+'\n【任务】'+task.prompt+'\n请先检查项目，只操作当前项目内的文件。每步核对工具结果，完成后总结修改与测试。');agentWorkspace.transition(task.id,'running');return {ok:true};}
+   catch(e){agentWorkspace.transition(task.id,'failed');throw e;}
+  }
+  case 'task-state':{
+   const r=agentWorkspace.transition(data.id,data.state);
+   if(['paused','stopped'].includes(data.state))await mcpManager.controlSession.release('workspace-'+data.state,true);
+   return r;
+  }
+  case 'changes':return agentWorkspace.changes(data.id);
+  case 'restore':{if(agentWorkspace.projects.some(p=>p.tasks.some(t=>['running','sending','paused'].includes(t.state))))throw Error('请先停止任务再恢复检查点');const r=await dialog.showMessageBox(agentWin||win,{type:'warning',buttons:['恢复文件','取消'],defaultId:1,cancelId:1,message:'恢复到任务开始前的文本文件？',detail:'将恢复已修改或删除的文件，并移除任务后新建的文本文件。检查点不包含二进制、单文件大于 1 MB 的内容或忽略目录。'});if(r.response!==0)return {cancelled:true};return agentWorkspace.restore(data.id,data.expected);}
+  case 'command':{if(typeof data.command!=='string'||!data.command.trim()||data.command.length>20000)throw Error('请输入命令');const r=await dialog.showMessageBox(agentWin||win,{type:'warning',buttons:['运行命令','取消'],defaultId:1,cancelId:1,message:'在项目目录中运行 PowerShell 命令？',detail:data.command+'\n\n命令以当前用户权限运行，工作目录不能限制命令访问其他位置。'});if(r.response!==0)return {cancelled:true};return agentWorkspace.command(data.command);}
+  case 'job':return agentWorkspace.job(data.id,!!data.cancel);
+  case 'update-check':return appUpdater.check();
+  case 'update-download':return appUpdater.download();
+  case 'update-preferences':return appUpdater.preferences(data);
+  case 'update-install':{const r=await dialog.showMessageBox(agentWin||win,{type:'question',buttons:['退出并更新','取消'],defaultId:1,cancelId:1,message:'保存工作并重启安装更新？',detail:'将结束当前任务和命令，退出工作台后更新程序文件。账号、代理配置和项目数据保留。启动检查失败时自动恢复旧文件。'});if(r.response!==0)return {cancelled:true};await appUpdater.launch();app.quit();return {started:true};}
+  case 'window':if(agentWin){if(data.action==='close')agentWin.close();else if(data.action==='minimize')agentWin.minimize();else if(data.action==='maximize')agentWin.isMaximized()?agentWin.unmaximize():agentWin.maximize();}return {ok:true};
+  case 'mcp-open':return openMcpWindow();
+  default:throw Error('不支持的工作区操作');
+ }
+});
+
 ipcMain.handle('sidebar',async(event,action,data={})=>{
   const fromSidebar=!!(sidebar&&event.sender===sidebar.webContents);
   const fromMcpWin=!!(mcpWin&&!mcpWin.isDestroyed()&&event.sender===mcpWin.webContents);
   if(!fromSidebar&&!(fromMcpWin&&String(action).startsWith('mcp-')))throw Error('无效的控制来源');
   const live=!!(arena&&!arena.webContents.isDestroyed());
   switch(action){
+    case 'agent-workspace':return openAgentWorkspace();
     case 'state':return sidebarState();
     case 'refresh':scheduleSidebarRefresh(0);return {ok:true};
     case 'toggle-collapse':settings.sidebarCollapsed=!settings.sidebarCollapsed;saveSettings();layout();publish();return {ok:true};
@@ -901,7 +961,7 @@ ipcMain.handle('window-control',async(_event,act)=>{
 });
 let sidebarDragWidth=null;
 ipcMain.handle('workbench',async(event,action,data={})=>{
- if(!win||(event.sender!==win.webContents&&event.sender!==panel?.webContents&&event.sender!==divider?.webContents))throw new Error('无效的控制来源');
+ if(!win||(event.sender!==win.webContents&&event.sender!==panel?.webContents&&event.sender!==divider?.webContents&&event.sender!==agentWin?.webContents))throw new Error('无效的控制来源');
  try{
  switch(action){
  case 'state':return state();
@@ -2037,8 +2097,8 @@ function createTray(){
     trace('tray created');
   }catch(e){tray=null;trace('tray create failed: '+String(e.message||e));}
 }
-app.on('second-instance',(_e,argv)=>{showMainWindow();if((argv||[]).includes('--open-mcp'))openMcpWindow();});
-app.on('before-quit',()=>{try{workspaceServer?.close();}catch{} try{if(tray){tray.destroy();tray=null;}}catch{}});
+app.on('second-instance',(_e,argv)=>{showMainWindow();if((argv||[]).includes('--open-mcp'))openMcpWindow();if((argv||[]).includes('--open-workspace'))openAgentWorkspace();});
+app.on('before-quit',()=>{agentWorkspace.close();appUpdater.close();try{workspaceServer?.close();}catch{} try{if(tray){tray.destroy();tray=null;}}catch{}});
 app.on('before-quit',async event=>{if(quitting)return;event.preventDefault();quitting=true;try{await proxyRuntime?.close();}catch{} try{await mcpManager.stopAll({closeGateway:true});}catch{} if(backend&&!backend.killed){await new Promise(res=>{const to=setTimeout(()=>{try{require('node:child_process').execFile('taskkill',['/T','/F','/PID',String(backend.pid)],()=>{});}catch{} res();},3000); backend.once('exit',()=>{clearTimeout(to);res();}); try{backend.kill();}catch{clearTimeout(to);res();}});} app.quit();});
 app.whenReady().then(async()=>{
  net.createServer(socket=>{socket.once('data',async data=>{const command=data.toString().trim();try{
@@ -2050,5 +2110,11 @@ app.whenReady().then(async()=>{
    else socket.end();
   }catch(e){try{socket.end(JSON.stringify({ok:false,error:String(e.message||e)}));}catch{}}});}).listen(PIPE);
  await main();
+ appUpdater.start();
+ const healthIndex=process.argv.indexOf('--update-health-id');
+ if(healthIndex>=0&&/^[a-f0-9-]{36}$/.test(process.argv[healthIndex+1]||'')){
+  const id=process.argv[healthIndex+1];let attempts=0;
+  const verify=setInterval(async()=>{try{const response=await fetch('http://127.0.0.1:20140/health',{signal:AbortSignal.timeout(2000)});const h=await response.json();if(response.ok&&h.ok&&h.launcherInstance===BOOT_ID&&h.version===require('./package.json').version&&backend&&backend.exitCode===null&&win&&!win.isDestroyed()){fs.writeFileSync(path.join(DATA,'updates','health-'+id+'.json'),JSON.stringify({ok:true,version:require('./package.json').version}));clearInterval(verify);}}catch{}if(++attempts>=40)clearInterval(verify);},1000);verify.unref?.();
+ }
 }).catch(error=>{trace('startup failure: '+String(error.stack||error));dialog.showErrorBox('Arena Worker启动失败',String(error.message));app.quit();});
 app.on('window-all-closed',()=>{if(!quitting)app.quit();});

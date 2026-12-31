@@ -1,43 +1,9 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"><title>工作区</title><link rel="stylesheet" href="shell.css"></head><body class="workspace-page">
-<main class="ws">
-  <div class="ws-card">
-    <p class="hint">一条隧道 + 一个 MCP 端点，云端 Arena 就能操作本地全部工具。按下面顺序用。</p>
-
-    <div class="step">
-      <div class="step-head"><span class="step-no">1</span><strong>打开工作台目录</strong></div>
-      <div class="actions"><button id="openHome" class="primary">打开 Arena 总目录</button></div>
-    </div>
-
-    <div class="step">
-      <div class="step-head"><span class="step-no">2</span><strong>启动隧道与 MCP</strong></div>
-      <p class="hint">点「启动」一次拉起全部，再点「状态」确认各项为 RUN。用完点「停止」。</p>
-      <div class="actions"><button id="startTunnel">启动</button><button id="stopTunnel" class="danger">停止</button><button id="tunnelStatus">状态</button></div>
-      <pre id="tunnelOutput"></pre>
-    </div>
-
-    <div class="step">
-      <div class="step-head"><span class="step-no">3</span><strong>让 Arena 用上本地工具</strong></div>
-      <p class="hint">新对话：右侧进会话，点「发送到当前会话」自动发冷启动包。工具共 36 个：文件/命令、网页抓取与搜索、PDF/Word/Excel 阅读、浏览器控制、截图/鼠标/键盘、会话接力，以本机权限运行。</p>
-      <div class="actions"><button id="coldstartCopy">复制冷启动包</button><button id="coldstartSend" class="primary">发送到当前会话</button><button id="coldstartBackupCopy">复制备用冷启动包</button><button id="coldstartBackupSend" class="primary">发送备用包到当前会话</button><button id="openTunnel">打开文件夹</button></div>
-    </div>
-
-    <div class="step">
-      <div class="step-head"><span class="step-no">4</span><strong>接力本地会话（可选）</strong></div>
-      <p class="hint">本机 agent 由脚本自动探测（探测到哪些就列哪些）。选来源、选会话，复制或发送接力包；接力包含工作目录、待办与最近 30 条对话节选，粘贴前留意密钥。</p>
-      <div class="actions"><button id="relayRefresh" class="primary">刷新会话列表</button><label style="display:flex;align-items:center;gap:6px;margin:0">来源<select id="relaySource" style="width:auto;margin:0"></select></label></div>
-      <label>要接力的会话<select id="relaySession"></select></label>
-      <div class="actions"><button id="relayCopy">复制接力包</button><button id="relaySend" class="primary">发送到当前会话</button></div>
-      <pre id="relayOutput"></pre>
-    </div>
-
-    <div class="step">
-      <div class="step-head"><span class="step-no">5</span><strong>会话记录导出 / 导入（换号续聊）</strong></div>
-      <p class="hint">导出：先在右侧打开要导出的对话，再点「导出当前对话」，完整记录存到 工作台\会话导出\。导入：点「导入到新对话」选一个导出文件，面板会新开一个对话并把记录分条发进去——被限额的号换新号续聊就用这个。</p>
-      <div class="actions"><button id="sessionExport">导出当前对话</button><button id="sessionImport" class="primary">导入到新对话</button></div>
-      <pre id="sessionIoOutput"></pre>
-    </div>
-
-  </div>
-</main>
-<p id="feedback" role="status"></p>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self';style-src 'self';img-src 'self' data:"><title>Agent 工作区 · Arena Worker</title><link rel="stylesheet" href="agent-workspace.css"></head><body>
+<header><div class="brand"><span class="mark">A</span> Arena Worker <span class="sub">/ Agent 工作区</span></div><div class="header-actions"><span id="connection" class="badge">读取连接…</span><button id="resumeMcp" hidden>恢复共享 MCP</button><button id="openMcp">电脑连接</button><button id="openTools">工具与更新</button><button class="dot minimize" data-window="minimize" aria-label="最小化">−</button><button class="dot maximize" data-window="maximize" aria-label="最大化">↗</button><button class="dot close" data-window="close" aria-label="关闭">×</button></div></header>
+<div id="feedback" role="status" hidden></div>
+<main><aside class="files"><div class="panel-title"><strong>项目</strong><button id="pickProject" class="text-btn">打开文件夹 ＋</button></div><select id="projects" aria-label="当前项目"></select><div id="projectPath" class="path"></div><div class="panel-title"><span>文件</span><button id="refreshFiles" class="text-btn">刷新</button></div><div id="fileTree" class="tree"></div><p class="footnote">忽略依赖、构建目录和 .env 文件。检查点只包含有限大小的文本文件。</p></aside>
+<section class="center"><div class="editor-head"><span id="fileTitle">选择一个文件开始</span><button id="saveFile" disabled>保存文件</button></div><textarea id="editor" aria-label="文件编辑器" spellcheck="false" placeholder="在左侧打开项目，再选择文本文件。" disabled></textarea><section class="terminal"><div class="panel-title"><strong>项目终端</strong><button id="cancelCommand" class="text-btn" disabled>停止命令</button></div><form id="commandForm"><span>❯</span><input id="command" aria-label="PowerShell 命令" placeholder="输入 PowerShell 命令，运行前会确认"><button>运行</button></form><pre id="terminalOutput" aria-live="polite">命令在项目目录中启动，以当前用户权限运行。</pre></section></section>
+<aside class="tasks"><div class="panel-title"><strong>任务</strong><span class="badge">当前 Arena 会话</span></div><p class="description">描述要完成的工作。发送前保存检查点，并确认当前会话和操作授权。</p><form id="taskForm"><textarea id="prompt" aria-label="任务描述" placeholder="例如：检查这个项目，修复报错并运行测试。" required></textarea><button class="primary">创建任务与检查点</button></form><div id="taskList" class="task-list"></div><div class="panel-title"><strong>最近工具调用</strong><span class="sub">共享 MCP</span></div><div id="audit" class="audit"></div></aside></main>
+<dialog id="changesDialog"><div class="dialog-head"><h2>文件变更</h2><button data-close="changesDialog">关闭</button></div><p class="description">变更来自检查点前后对照，可能同时包含你手动编辑的内容。</p><div id="changeList"></div><div class="diff"><div><label>任务开始前</label><pre id="beforeText"></pre></div><div><label>当前文件</label><pre id="afterText"></pre></div></div><button id="restoreCheckpoint" class="danger">恢复此检查点</button></dialog>
+<dialog id="toolsDialog"><div class="dialog-head"><h2>工具与更新</h2><button data-close="toolsDialog">关闭</button></div><h3>软件更新</h3><div id="updateStatus" class="update-status"></div><progress id="updateProgress" max="100" value="0" hidden></progress><label class="preference"><input type="checkbox" id="autoCheck">启动时自动检查正式版本</label><label class="preference"><input type="checkbox" id="autoDownload">发现新版本后自动下载</label><p class="description">下载后校验完整性。安装前确认重启；失败时恢复旧文件。项目、账号和代理配置保留。</p><div class="actions"><button id="checkUpdate">检查更新</button><button id="downloadUpdate" disabled>下载更新</button><button id="installUpdate" class="primary" disabled>重启并安装</button></div><h3>会话与连接工具</h3><div class="legacy-tools"><button data-legacy="coldstart-copy">复制冷启动包</button><button data-legacy="coldstart-send">发送冷启动包</button><button data-legacy="coldstart-backup-copy">复制备用包</button><button data-legacy="coldstart-backup-send">发送备用包</button><button data-legacy="session-export">导出当前会话</button><button data-legacy="session-import">导入会话</button><button data-legacy="home-open">打开工作台目录</button></div></dialog>
 <script src="workspace.js"></script></body></html>

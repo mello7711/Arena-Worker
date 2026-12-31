@@ -5,6 +5,7 @@ const {contextBridge,ipcRenderer}=require('electron');
 //   历史原因：面板视图停在 http://127.0.0.1:20140/ 时无法导航到 file://
 //   （Chromium 拒绝 http 页面跳 file 页面），导致「工作区」页签点了没反应。
 //   修复方式：工作区页改走 http://127.0.0.1:20147/，面板只做 http->http 跳转。
+if(location.protocol==='file:'||location.port==='20147')contextBridge.exposeInMainWorld('agentApi',{invoke:(action,data={})=>ipcRenderer.invoke('agent-workspace',action,data)});
 const WORKSPACE_ACTIONS = [
   'home-open','integration-open','integration-control',
   'pelican-send','pelican-ref',
