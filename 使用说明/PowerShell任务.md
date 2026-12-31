@@ -1,6 +1,6 @@
 # PowerShell 执行与长任务
 
-本页描述本地新修复，已发布的 v2.0.1 安装包尚未包含。
+本页功能从 v2.0.2 起提供，v2.0.1 及更早安装包不包含。
 
 `PowerShell` 保留 command、timeout、max_output 参数，增加 yield_ms（默认 2000 毫秒，最多 10000）。返回文本内是 JSON：state、jobId、pid、stdout、stderr、exitCode、noOutput、truncated、elapsedMs。
 

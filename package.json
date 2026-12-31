@@ -1,6 +1,6 @@
 {
   "name": "arena-local-bridge",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Arena desktop workspace with embedded official website, encrypted bulk mailboxes, model fingerprinting and a local OpenAI-compatible API",
   "type": "module",
   "license": "MIT",
