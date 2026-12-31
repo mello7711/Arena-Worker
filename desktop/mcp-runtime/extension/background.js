@@ -582,11 +582,38 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 async function pageScrollY(tabId) {
   try { const r = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => Math.round(window.scrollY || 0) }); return (r && r[0] && r[0].result) || 0; } catch (e) { return 0; }
 }
+// A different debugger may legitimately own the tab. Do not detach it.
+// Scroll the visible page/container through the extension's existing page access.
+async function pageWheelFallback(tabId, px, epoch) {
+  if (epoch !== arenaControlEpoch) return { ok: false, error: 'USER_CONTROL: browser automation interrupted' };
+  try {
+    const result = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: 'ISOLATED', args: [px], func: delta => {
+      let node = document.elementFromPoint(innerWidth * .5, innerHeight * .55);
+      const root = document.scrollingElement;
+      while (node && node !== root && node !== document.body) {
+        const overflow = getComputedStyle(node).overflowY;
+        const remaining = delta > 0 ? node.scrollHeight - node.clientHeight - node.scrollTop : node.scrollTop;
+        if (/(auto|scroll|overlay)/.test(overflow) && remaining > 1) break;
+        node = node.parentElement;
+      }
+      if (!node || node === document.body) node = root;
+      if (!node) return { moved: 0 };
+      const before = node.scrollTop;
+      node.scrollBy({ top: delta, behavior: 'instant' });
+      return { moved: Math.round(node.scrollTop - before) };
+    } });
+    if (epoch !== arenaControlEpoch) return { ok: false, error: 'USER_CONTROL: browser automation interrupted' };
+    return { ok: true, transport: 'page-scroll', moved: result?.[0]?.result?.moved || 0 };
+  } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+}
 // 原生滚轮交给浏览器命中滚动容器，兼容普通页面和 Shadow DOM。
 async function cdpWheelScroll(tabId, px, epoch) {
   const target = { tabId: Number(tabId) };
   let attached = false;
-  try { await chrome.debugger.attach(target, "1.3"); attached = true; } catch (e) { return { ok: false, error: "attach失败:" + String((e && e.message) || e) }; }
+  try { await chrome.debugger.attach(target, "1.3"); attached = true; } catch (e) {
+    if (/another debugger|already attached/i.test(String(e?.message || e))) return await pageWheelFallback(tabId, px, epoch);
+    return { ok: false, error: "attach失败:" + String((e && e.message) || e) };
+  }
   try {
     await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: 'ISOLATED', func: () => { window.__arenaCdpWheelUntil = Date.now() + 2000; } });
     const vp = await chrome.scripting.executeScript({ target: { tabId: Number(tabId) }, world: "ISOLATED", func: () => ({ w: innerWidth, h: innerHeight }) });
@@ -611,7 +638,7 @@ async function act(d) {
       const result = await cdpWheelScroll(d.tabId, px0, d._arenaEpoch);
       await touch;
       if (!result.ok) throw new Error("滚动失败（CDP）: " + result.error);
-      return { scrollY: await pageScrollY(d.tabId), note: "cdp-wheel-scroll" };
+      return { scrollY: await pageScrollY(d.tabId), note: result.transport || "cdp-wheel-scroll", ...(result.transport ? { moved: result.moved } : {}) };
     } else { await arenaTouchCursor(d.tabId, "point", d.selector, a); }
   }
   if (d._arenaEpoch !== arenaControlEpoch) throw new Error('USER_CONTROL: browser automation interrupted');

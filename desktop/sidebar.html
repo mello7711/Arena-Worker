@@ -1026,8 +1026,7 @@ async function handleMcpAction(act,browserArg){
   try{
     if(act==='refresh-status'){mcpStatus=await bridge.invoke('mcp-status');mcpMsg='组件状态已刷新；实际调用请在当前会话中验证。';}
     else if(act==='copy-diagnostics'){await navigator.clipboard.writeText(McpExperience.diagnosticReport(mcpStatus,'3.0.0'));mcpMsg='已复制组件状态，不包含账号、令牌、路径、地址或原始日志。';}
-    else 
-    if(act==='ts-guide'){mcpTsGuide=!mcpTsGuide;}
+    else if(act==='ts-guide'){mcpTsGuide=!mcpTsGuide;}
     else if(act==='cf-guide'){mcpCfGuide=!mcpCfGuide;renderMcpView();}
     else if(act==='cf-save'){const tn=($('#mcpCfTunnelName')||{}).value?$('#mcpCfTunnelName').value.trim():'',pu=($('#mcpCfPublicUrl')||{}).value?$('#mcpCfPublicUrl').value.trim():'';
       mcpMsg='保存中…';renderMcpView();
