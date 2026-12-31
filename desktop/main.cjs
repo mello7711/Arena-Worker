@@ -92,8 +92,8 @@ mcpManager.activityHandler=({phase,tool,args})=>{
   return;
  }
  if(phase==='start'){showGlow();clearTimeout(glowTimer);}
- // 浏览器与桌面一致：受控即显示胶囊（浏览器无坐标，留空）
- if(phase==='start'){
+ // Browser input keeps the blue glow; desktop input also shows its capsule.
+ if(phase==='start'&&!String(tool||'').startsWith('browser_')){
   let coord='';
   const loc=args&&(args.loc||args.from_loc);
   if(Array.isArray(loc)&&loc.length>=2)coord=loc[0]+','+loc[1];
@@ -629,9 +629,7 @@ function openMcpWindow(){
     webPreferences:{preload:path.join(__dirname,'sidebar-preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
   mcpWin.setMenuBarVisibility(false);
   mcpWin.once('ready-to-show',()=>{mcpWin?.show();mcpWin?.focus();});
-  const fitMcpZoom=()=>{try{if(!mcpWin||mcpWin.isDestroyed())return;const b=mcpWin.getContentBounds();const z=Math.min(1,Math.max(0.72,Math.min(b.width/940,b.height/640)*0.95));mcpWin.webContents.setZoomFactor(z);}catch{}};
-  mcpWin.webContents.on('did-finish-load',()=>{fitMcpZoom();applyShellTheme(currentPalette());});
-  mcpWin.on('resize',fitMcpZoom);
+  mcpWin.webContents.on('did-finish-load',()=>{mcpWin.webContents.setZoomFactor(1);applyShellTheme(currentPalette());});
   mcpWin.webContents.on('before-input-event',(e,input)=>{if(input.type==='keyDown'&&input.key==='Escape')mcpWin?.close();});
   let mcpHiddenByMain=false;
   const onMainMin=()=>{ if(mcpWin&&!mcpWin.isDestroyed()&&mcpWin.isVisible()){mcpHiddenByMain=true;mcpWin.hide();} };

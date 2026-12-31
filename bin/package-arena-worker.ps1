@@ -38,7 +38,7 @@ $DesktopFiles = @(
   'mail.mjs','main.cjs','mcp-manager.cjs','rotating-log.cjs','windows-control-visual.py','windows-mcp-service.cjs','package.json',
   'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs','powershell-jobs.cjs',
   'relay-agents.cjs','renderer.js','shell.css','shell.html','sidebar-preload.cjs',
-  'sidebar.html','toast-preload.cjs','toast.html','windowdots-preload.cjs',
+  'sidebar.html','mcp-experience.js','toast-preload.cjs','toast.html','windowdots-preload.cjs',
   'windowdots.html','workspace-preload.cjs','workspace.html','workspace.js'
 )
 $TreeDirs = @('使用说明','src','assets','鹈鹕测试\参考','prompts','desktop\modules','desktop\mcp-runtime\extension')

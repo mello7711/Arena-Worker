@@ -3,6 +3,13 @@
 Windows desktop workspace: embedded Arena web UI, local bridge API, local MCP
 gateway (browser / Windows / PowerShell tools), proxy pool and tunnels.
 
+## Connection experience in 3.0
+
+The local MCP status page guides you through authorization, connection and the cold-start package. Expand the connection checks to inspect each component and copy a diagnostic snapshot without accounts, tokens, private paths, server addresses or raw logs. Component readiness still requires a real tool call from your conversation to confirm end-to-end operation.
+
+Desktop activity shows the capsule and blue glow. Ordinary browser activity shows the blue glow. Approval prompts remain available for high-risk tools according to your authorization settings.
+
+
 ## ✨ Coming up
 
 - **🔁 Reverse proxy support** — bring your own reverse-proxy lines; the workbench keeps full functionality, and you decide which line to use.
