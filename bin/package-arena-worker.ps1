@@ -1,4 +1,4 @@
-# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
+﻿# Arena Worker clean packaging script (new, independent of bin/package-portable.mjs).
 # Whitelist-only staging assembly + desensitization scan + manifest + portable zip.
 # Never copies .arena-gui (except the mihomo.exe binary into bundled\), mcp cache,
 # *.bak*, screenshots, tmp/patch scripts, test/, or dev node_modules.
