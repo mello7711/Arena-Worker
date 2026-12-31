@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { ControlSession } = require('./control-session.cjs');
 const { createRotatingLog } = require('./rotating-log.cjs');
+const { PowerShellJobs } = require('./powershell-jobs.cjs');
 const BROWSER_BRIDGE_VERSION = 19;
 const DEFAULT_SETTINGS = {
   gatewayPort: 18800,
@@ -36,6 +37,8 @@ const CAPSULE_TOOLS = new Set(['Click','Type','Scroll','Move','Shortcut','MultiS
 function isCapsuleTool(n){ return CAPSULE_TOOLS.has(n) || /^browser_/.test(String(n)); } // 浏览器/桌面都触发活动钩子；main 两条链都显示蓝框+胶囊（受控即出双视觉）
 // Arena 网关自有工具：/windows/mcp 下本地实现（不依赖 windows-mcp 后端），tools/list 时合并注入
 const GATEWAY_TOOLS = [
+  { name:'PowerShell', description:'Run PowerShell with separate stdout/stderr, exitCode and explicit empty-output state. Long commands return a jobId after yield_ms; poll PowerShellJob. timeout is the execution limit in seconds (default 300, max 3600). Empty output does not confirm a launched process: use Start-Process -PassThru -ErrorAction Stop and verify its PID.', inputSchema:{type:'object',properties:{command:{type:'string'},timeout:{type:'number',minimum:1,maximum:3600},max_output:{type:'integer',minimum:100,maximum:100000},yield_ms:{type:'integer',minimum:0,maximum:10000}},required:['command']} },
+  { name:'PowerShellJob', description:'Read or cancel a previously authorized PowerShell job. Cannot execute new commands. Jobs and output expire after completion and are available only under the same token and directory scope.',inputSchema:{type:'object',properties:{jobId:{type:'string'},action:{type:'string',enum:['read','cancel']}},required:['jobId']} },
   { name: 'file_replace', description: '原子文本替换：读文件→计数校验→替换→UTF8 无 BOM 写回（顺带移除既有 BOM）。old 为精确字符串匹配；expectCount 提供时校验出现次数，不符则不写盘；old 已不存在而 new 已存在时返回 already-applied（幂等）。改代码首选，避免整文件重写导致的 BOM/转义/编码污染',
     inputSchema: { type: 'object', properties: { path: { type: 'string', description: '文件完整路径' }, old: { type: 'string' }, new: { type: 'string' }, expectCount: { type: 'integer', description: '期望替换出现次数，可选' } }, required: ['path', 'old', 'new'] } },
   { name: 'process_list', description: '列出进程（pid/name/命令行截断300字符），可按名称或命令行子串过滤（不区分大小写）。用于排查端口占用、残留进程',
@@ -72,7 +75,7 @@ const BROWSER_TOOLS = [
   { name: 'browser_ext_errors', description: '读取浏览器扩展错误页数据（经 CDP 在 chrome://extensions 页调用 chrome.developerPrivate.getExtensionsInfo），返回各扩展运行期错误与 manifest 错误。需要浏览器调试端口与 ARENA_DESKTOP_CDP_URL', inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'true=返回全部扩展；默认只返回有错误的' }, extensionId: { type: 'string', description: '只看指定扩展 id（可选）' } } } },
 ];
 const CDP_BROWSER_TOOLS = new Set(['browser_ext_reload', 'browser_console_read', 'browser_dom_pierce', 'browser_real_input', 'browser_ext_errors']);
-const WINDOWS_TOOLS = 'ControlStatus, App, DisplayInventory, PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
+const WINDOWS_TOOLS = 'ControlStatus, App, DisplayInventory, PowerShell, PowerShellJob, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Process, Notification, Registry';
 function coldstartAuthLine(issued) {
   return '授权有效期：' + DURATION_LABEL[issued.duration]
     + (issued.exp ? '（至 ' + new Date(issued.exp).toLocaleString('zh-CN') + '）' : '')
@@ -93,6 +96,7 @@ const DEFAULT_COLDSTART_TEMPLATE = [
   '   用法：桌面操作前先调用 Snapshot 查看当前窗口/控件/可交互元素（需要视觉上下文可用 Screenshot）；',
   '   然后用 Click / Type / Move / Scroll / Shortcut 按元素或坐标操作；Wait / WaitFor 等待界面变化；',
   '   App 用于启动/切换/调整窗口；PowerShell 跑命令和后台任务；FileSystem 读写文件；',
+  '   PowerShell 返回 stdout/stderr/exitCode；长任务先返回 jobId，用 PowerShellJob 读取或取消。空输出不代表子程序已启动，Start-Process 请带 -PassThru -ErrorAction Stop 并核对 PID。',
   '   Clipboard 剪贴板；Process 进程；Registry 注册表；Notification 通知；MultiEdit/MultiSelect 批量操作。',
   '   每步操作后如果界面可能变化，重新 Snapshot 确认；优先用 PowerShell/FileSystem 完成不需要 GUI 的操作。',
   '',
@@ -603,6 +607,7 @@ class McpManager {
     return false;
   }
   saveSettings(patch = {}) {
+    if(['authDirMode','authDir'].some(k=>k in patch&&patch[k]!==this.settings[k]))this.powerShellJobs?.close();
     const next = { ...this.settings, ...patch };
     delete next.mode; delete next.serverBaseUrl; delete next.bridgePort; delete next.serverKey; delete next.relayKey;
     next.gatewayPort = Math.max(1024, Math.min(65000, Number(next.gatewayPort) || 18800));
@@ -690,6 +695,7 @@ class McpManager {
       approveDangerous: s.authApproveDangerous, created: this.tokenState.updatedAt, exp: this.tokenState.exp };
   }
   revokeTokens() {
+    this.powerShellJobs?.close();
     // 吊销 = 换新 token 值，旧冷启动包全部失效；新 token 按当前时长重新计时
     this.tokenState = { token: 'mcp_' + crypto.randomBytes(18).toString('hex'), exp: 0, updatedAt: Date.now() };
     this._retimeToken();
@@ -770,6 +776,11 @@ class McpManager {
   }
   // ---- Arena 网关自有工具实现（this-free，便于单测）----
   async _callGatewayTool(name, args) {
+    if(name==='PowerShell'||name==='PowerShellJob'){
+      this.powerShellJobs ||= new PowerShellJobs();
+      const owner=crypto.createHash('sha256').update(JSON.stringify([this.tokenState.token,this.settings.authDirMode,this.settings.authDir])).digest('hex');
+      return JSON.stringify(name==='PowerShell'?await this.powerShellJobs.run(args,owner,this.tokenState.exp):this.powerShellJobs.read(args,owner));
+    }
     if (name === 'gateway_status') return JSON.stringify(this._gatewayStatus());
     const m = { file_replace: '_gwFileReplace', process_list: '_gwProcessList', log_tail: '_gwLogTail' }[name];
     if (!m) throw new Error('unknown gateway tool: ' + name);
@@ -875,8 +886,7 @@ class McpManager {
     return this._windowsRpcMerged(rest, headers, rawBody, (j) => {
       const tools = j && j.result && Array.isArray(j.result.tools) ? j.result.tools : null;
       if (!tools) return false;
-      const names = new Set(tools.map(x => x.name));
-      for (const gt of GATEWAY_TOOLS) if (!names.has(gt.name)) tools.push(gt);
+      for (const gt of GATEWAY_TOOLS) { const i=tools.findIndex(t=>t.name===gt.name);if(i>=0)tools[i]=gt;else tools.push(gt); }
       j.result.tools = tools;
       return true;
     });
@@ -1245,6 +1255,9 @@ class McpManager {
           return this._sendSse(res, { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: verdict.reason } });
         }
         var approvedFlag = verdict.approved;
+        if(res.destroyed || JSON.stringify(this._authRecord(req))!==JSON.stringify(rec)) {
+          return this._sendSse(res,{jsonrpc:'2.0',id:body.id,error:{code:-32001,message:'Authorization changed or client disconnected while awaiting approval'}});
+        }
         if (toolName === 'ControlStatus' && toolArgs?.release) await this.controlSession.release('explicit-release', true);
         if (needsControlSession(toolName, toolArgs)) {
           const kind = isBrowser ? 'browser' : 'desktop';
@@ -2272,6 +2285,7 @@ class McpManager {
   }
     // closeGateway=true 时（退出应用）连网关一起关。
   async stopAll(opts = {}) {
+    this.powerShellJobs?.close();
     this._tunnelGen++; this._switchState = null;
     this._stopping = true;
     this.wantRunning = false;

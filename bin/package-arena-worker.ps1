@@ -36,7 +36,7 @@ $DesktopFiles = @(
   'control-box.html','control-glow.html','control-session.cjs','controls-preload.cjs','controls.html',
   'divider-preload.cjs','divider.html',
   'mail.mjs','main.cjs','mcp-manager.cjs','rotating-log.cjs','windows-control-visual.py','windows-mcp-service.cjs','package.json',
-  'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs',
+  'preload.cjs','proxy-pool.cjs','proxy-runtime.cjs','powershell-jobs.cjs',
   'relay-agents.cjs','renderer.js','shell.css','shell.html','sidebar-preload.cjs',
   'sidebar.html','toast-preload.cjs','toast.html','windowdots-preload.cjs',
   'windowdots.html','workspace-preload.cjs','workspace.html','workspace.js'
